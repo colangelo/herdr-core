@@ -602,6 +602,10 @@ pub struct InterruptParams {
     /// Seconds to watch for an effect (default 10).
     #[arg(long, value_parser = cli_seconds)]
     pub timeout: Option<f64>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]

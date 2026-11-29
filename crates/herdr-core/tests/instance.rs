@@ -133,3 +133,18 @@ fn a_malformed_if_instance_is_refused_and_the_reply_does_not_contain_it() {
     assert_eq!(get(&s, &t)["state"], "live", "the refused kill ended nothing");
     assert_eq!(s.json(&["kill", &t, "--if-instance", &real])["reason"], "killed");
 }
+
+#[test]
+fn interrupt_with_a_stale_instance_is_refused_and_presses_nothing() {
+    let s = Session::new();
+    let t = run(&s, &["sh", "-c", BYTES]);
+    let now = instance(&s, &t);
+    let stale = "0".repeat(32);
+    let (_, e) = s.err(&["interrupt", &t, "--timeout", "0.2", "--if-instance", &stale]);
+    assert_eq!(e["error"]["kind"], "instance_mismatch", "{e}");
+    assert!(e["error"]["message"].as_str().unwrap().contains(&now), "names what it observed: {e}");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(text(&s, &t).trim(), "", "no stop key reached the program");
+    assert_eq!(s.json(&["interrupt", &t, "--timeout", "0.2", "--if-instance", &now])["key"], "ctrl+c");
+    wait_until("the stop key arrives", || text(&s, &t).contains("03"));
+}

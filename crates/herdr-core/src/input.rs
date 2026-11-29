@@ -630,16 +630,22 @@ impl Core {
     }
 
     /// Esc for programs that report status, else ctrl+c; then watch what happens.
-    pub async fn interrupt(&self, id: u32, timeout: Duration) -> Result<(Interrupted, String), RpcError> {
+    pub async fn interrupt(
+        &self,
+        id: u32,
+        timeout: Duration,
+        if_instance: Option<&str>,
+    ) -> Result<(Interrupted, String), RpcError> {
         let (reported, pid) = {
             let st = self.lock();
             let t = st.reg.terminals.get(&id).ok_or_else(|| RpcError::new("not_found", "terminal removed", ""))?;
             t.check_program()?;
+            t.check_instance(if_instance)?;
             (t.reported, t.pid.unwrap_or(0) as i32)
         };
         let before = if reported { -1 } else { self.foreground(id).await };
         let key = self
-            .type_in(id, Duration::ZERO, false, None, |st, t| {
+            .type_in(id, Duration::ZERO, false, if_instance, |st, t| {
                 let default = if reported { "esc" } else { "ctrl+c" };
                 let key = t.stop.clone().unwrap_or_else(|| default.into());
                 let screen = st.screens.get(&id).expect("live terminal has a screen");
