@@ -278,6 +278,51 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
 const OLD: &str = "0123456789abcdef0123456789abcdef";
 const NEW: &str = "fedcba9876543210fedcba9876543210";
 
+#[tokio::test]
+async fn a_replacement_program_closes_the_viewers_a_failed_try_left_attached() {
+    use crate::viewers::{AttachRequest, Display};
+
+    let (core, root) = test_core();
+    let (writer, frames) = mpsc::channel();
+    let (bye, _) = mpsc::channel();
+    let id = {
+        let mut st = core.lock();
+        let new = crate::terminals::NewTerminal { argv: vec!["sh".into()], keep: true, ..Default::default() };
+        let id = st.reg.create(new, 0).unwrap();
+        let t = st.reg.terminals.get_mut(&id).unwrap();
+        (t.holder, t.instance) = (Some("fake".into()), Some(OLD.into()));
+        st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+        st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
+        id
+    };
+    let person = Arc::new(crate::wire::Conn::default());
+    let request = AttachRequest {
+        observe: false,
+        resize_notifications: false,
+        history: 0,
+        size: (80, 24),
+        display: Display::default(),
+        resumed: false,
+        if_instance: Some(OLD.into()),
+    };
+    core.attach(&person, id, request).unwrap();
+    {
+        // The program was lost and a try to replace it failed: its viewer stays, its screen stays.
+        let mut st = core.lock();
+        let t = st.reg.terminals.get_mut(&id).unwrap();
+        (t.holder, t.pid, t.reason) = (None, None, Some("holder_lost".into()));
+        assert_eq!(st.viewers[&id].len(), 1);
+    }
+    while frames.try_recv().is_ok() {}
+    core.clone().recover_kept(true).await;
+    let st = core.lock();
+    assert!(st.viewers.get(&id).is_none_or(Vec::is_empty), "the viewer was for the old program");
+    assert_ne!(st.reg.terminals[&id].instance.as_deref(), Some(OLD), "a new program");
+    drop(st);
+    drop(core);
+    remove_root(&root);
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_send_checked_against_one_program_types_nothing_into_its_replacement() {
     use std::future::{Future, poll_fn};
