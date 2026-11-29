@@ -2179,11 +2179,11 @@
           }
         },
         {
-          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
           "name": "if_instance",
           "required": false,
           "schema": {
-            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
@@ -2558,11 +2558,11 @@
           }
         },
         {
-          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
           "name": "if_instance",
           "required": false,
           "schema": {
-            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
@@ -2742,11 +2742,11 @@
           }
         },
         {
-          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
           "name": "if_instance",
           "required": false,
           "schema": {
-            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
@@ -2984,11 +2984,11 @@
           }
         },
         {
-          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
           "name": "if_instance",
           "required": false,
           "schema": {
-            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
@@ -3074,11 +3074,11 @@
       "paramStructure": "by-name",
       "params": [
         {
-          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
           "name": "if_instance",
           "required": false,
           "schema": {
-            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.",
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
