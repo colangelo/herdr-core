@@ -220,7 +220,24 @@ fn interactive(json: bool) -> bool {
 
 fn call(paths: &Paths, method: &str, params: Value) -> Result<Value, RpcError> {
     let stream = client::connect_or_start(paths)?;
+    if !params["if_instance"].is_null() {
+        // An older core would ignore the check and act anyway.
+        let hello = client::call(&stream, "hello", json!({})).map_err(|e| client::explain_closed(paths, e))?;
+        checks_instance(&hello)?;
+    }
     client::call(&stream, method, params).map_err(|e| client::explain_closed(paths, e))
+}
+
+/// Refuses unless the core that said this `hello` checks `if_instance`.
+fn checks_instance(hello: &Value) -> Result<(), RpcError> {
+    if hello["features"].as_array().into_iter().flatten().any(|f| f == "max.instance") {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "needs_update",
+        "this core is older and can't check a terminal's instance",
+        "restart it with `hc server restart` to run the installed version, or update hc",
+    ))
 }
 
 /// The given target, else a picker in a terminal, else an error naming the

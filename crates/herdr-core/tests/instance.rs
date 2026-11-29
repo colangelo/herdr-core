@@ -126,3 +126,31 @@ fn interrupt_with_a_stale_instance_is_refused_and_presses_nothing() {
     assert_eq!(s.json(&["interrupt", &t, "--timeout", "0.2", "--if-instance", &now])["key"], "ctrl+c");
     wait_until("the stop key arrives", || text(&s, &t).contains("03"));
 }
+
+#[test]
+fn hc_refuses_if_instance_with_needs_update_when_the_core_lacks_max_instance() {
+    use std::io::{BufRead, BufReader, Write};
+    let s = Session::new();
+    let socket = s.socket();
+    std::fs::create_dir_all(socket.parent().unwrap()).unwrap();
+    // A stand-in for an older core: its hello lists no `max.instance`.
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let old_core = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut seen = Vec::new();
+        let mut writer = stream.try_clone().unwrap();
+        for line in BufReader::new(stream).lines() {
+            let req: serde_json::Value = serde_json::from_str(&line.unwrap()).unwrap();
+            seen.push(req["method"].as_str().unwrap_or_default().to_string());
+            let reply = json!({"jsonrpc": "2.0", "id": req["id"], "result": {"features": ["max.fork"]}});
+            writeln!(writer, "{reply}").unwrap();
+        }
+        seen
+    });
+    let stale = "0".repeat(32);
+    let (_, e) = s.err(&["send", "t1", "x", "--if-instance", &stale]);
+    assert_eq!(e["error"]["kind"], "needs_update", "{e}");
+    let seen = old_core.join().unwrap();
+    assert_eq!(seen, ["hello"], "nothing was sent to the older core but the hello");
+    let _ = std::fs::remove_file(&socket);
+}
