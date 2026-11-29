@@ -410,6 +410,8 @@ impl Core {
             }
         }
         let mut st = self.lock();
+        // The last write was checked a pause ago: check again for the keys held meanwhile.
+        refused = refused.or_else(|| replaced(&st));
         let gate = st.gates.entry(id).or_default();
         let held = gate.set_busy(false);
         // Refused: keys a person typed meanwhile were for the old program too.
