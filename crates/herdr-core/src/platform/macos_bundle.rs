@@ -5,8 +5,16 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
-const REQUIREMENT: &str =
-    "=identifier \"dev.herdr.core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
+/// Identifier and team come from distribution/macos-identity (build.rs).
+const IDENTIFIER: &str = env!("HC_MACOS_IDENTIFIER");
+const TEAM: &str = env!("HC_MACOS_TEAM");
+const REQUIREMENT: &str = concat!(
+    "=identifier \"",
+    env!("HC_MACOS_IDENTIFIER"),
+    "\" and anchor apple generic and certificate leaf[subject.OU] = \"",
+    env!("HC_MACOS_TEAM"),
+    "\""
+);
 const LSREGISTER: &str =
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
@@ -38,10 +46,10 @@ pub fn verify(path: &Path, local: bool) -> io::Result<()> {
     if local {
         let out = Command::new("/usr/bin/codesign").arg("-dv").arg(path).output()?;
         if String::from_utf8_lossy(&out.stderr).lines().any(|line| line == "Signature=adhoc") {
-            return verify("=identifier \"dev.herdr.core\"");
+            return verify(&format!("=identifier \"{IDENTIFIER}\""));
         }
     }
-    Err(io::Error::other("expected Herdr's Developer ID signature (dev.herdr.core, team 2W9652Q7QR)"))
+    Err(io::Error::other(format!("expected the signature of {IDENTIFIER}, team {TEAM}")))
 }
 
 struct Link {

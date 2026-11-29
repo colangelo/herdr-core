@@ -1,0 +1,6 @@
+# The macOS code identity: bundle identifier, Apple signing team, shown name.
+# One place for all three. build.rs (Info.plist, macos_bundle.rs), mac-bundle
+# and mac-sign read it; a test keeps install.sh's copy the same.
+HC_MACOS_IDENTIFIER=dev.herdr.max.core
+HC_MACOS_TEAM=CW56R63WQF
+HC_MACOS_NAME="Herdr Max Core"
