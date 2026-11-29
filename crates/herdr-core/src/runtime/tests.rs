@@ -43,6 +43,7 @@ async fn image_streams_share_one_timer_task_and_keep_the_latest_deadline() {
                 size: (80, 24),
                 display: Display::default(),
                 resumed: false,
+                if_instance: None,
             },
         )
         .unwrap();
@@ -163,6 +164,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
                 size: (80, 24),
                 display: Display::default(),
                 resumed: false,
+                if_instance: None,
             },
         )
         .unwrap();
@@ -209,6 +211,7 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
                 exit: None,
                 raw_offset: 0,
                 saved_offset: 0,
+                instance: None,
             }],
         };
         successor.adopt(&mut st, &welcome, HashMap::new());
@@ -254,13 +257,14 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
                 size: (80, 24),
                 display: Display::default(),
                 resumed: false,
+                if_instance: None,
             },
         )
         .unwrap();
     // Ignore attach's resize frames. From here the fake holder sees only input.
     while frames.try_recv().is_ok() {}
     {
-        let sending = core.send(id, "abc", false, None);
+        let sending = core.send(id, "abc", false, None, None);
         tokio::pin!(sending);
         poll_fn(|cx| {
             assert!(sending.as_mut().poll(cx).is_pending(), "the paste must pause before submit");
@@ -276,6 +280,49 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
         assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"\r"));
         assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"Z"));
     }
+    drop(core);
+    remove_root(&root);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_send_checked_against_one_program_types_nothing_into_its_replacement() {
+    use std::future::{Future, poll_fn};
+    use std::task::Poll;
+    let (core, root) = test_core();
+    let (writer, frames) = mpsc::channel();
+    let (bye, _) = mpsc::channel();
+    let id = {
+        let mut st = core.lock();
+        let id =
+            st.reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
+        let t = st.reg.terminals.get_mut(&id).unwrap();
+        (t.holder, t.instance) = (Some("fake".into()), Some("old".into()));
+        st.screens.insert(id, Screen::new(80, 24, 1 << 20));
+        st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
+        id
+    };
+    let replace = |instance: &str| core.lock().reg.terminals.get_mut(&id).unwrap().instance = Some(instance.into());
+    {
+        let sending = core.send(id, "abc", false, None, Some("old"));
+        tokio::pin!(sending);
+        poll_fn(|cx| {
+            assert!(sending.as_mut().poll(cx).is_pending(), "the paste must pause before submit");
+            Poll::Ready(())
+        })
+        .await;
+        assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"abc"));
+        replace("new"); // as a kept terminal's new shell does, between paste and Enter
+        tokio::time::advance(crate::input::PASTE_GAP).await;
+        let refused = sending.await.err().expect("its program changed");
+        assert_eq!(refused.kind, "instance_mismatch");
+        assert!(refused.message.contains("runs instance new now, not old"), "{}", refused.message);
+        assert!(frames.try_recv().is_err(), "no Enter for the new program");
+    }
+    let keys = vec!["a".to_string()];
+    assert_eq!(core.keys(id, &keys, Some("old")).await.unwrap_err().kind, "instance_mismatch");
+    assert!(frames.try_recv().is_err(), "a stale check types nothing");
+    core.keys(id, &keys, Some("new")).await.unwrap();
+    assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"a"));
     drop(core);
     remove_root(&root);
 }
@@ -547,7 +594,16 @@ fn on_fake_holder(root: &std::path::Path, answers: &[&str]) -> (Arc<Core>, u32, 
         st.reg.terminals.get_mut(&id).unwrap().holder = Some("fake".into());
         id
     };
-    let held = proto::HeldTerminal { id, pid: 0, cols: 80, rows: 24, exit: None, raw_offset: 0, saved_offset: 0 };
+    let held = proto::HeldTerminal {
+        id,
+        pid: 0,
+        cols: 80,
+        rows: 24,
+        exit: None,
+        raw_offset: 0,
+        saved_offset: 0,
+        instance: None,
+    };
     let welcome = proto::Welcome {
         version: proto::VERSION,
         instance: "fake".into(),
@@ -761,6 +817,7 @@ fn status_events_on_crash_adoption(tail: &[u8]) -> Vec<Value> {
             exit: None,
             raw_offset: 0,
             saved_offset: 0,
+            instance: None,
         }],
     };
     {
@@ -775,6 +832,48 @@ fn status_events_on_crash_adoption(tail: &[u8]) -> Vec<Value> {
     drop(core);
     remove_root(&root);
     events.into_iter().filter(|e| e["type"] == "status").collect()
+}
+
+#[test]
+fn adoption_takes_the_programs_instance_from_its_holder() {
+    let (core, root) = test_core();
+    let mut st = core.lock();
+    let mut held = Vec::new();
+    for (saved, holder) in [(Some("stale"), Some("held")), (None, None), (Some("saved"), None)] {
+        let new = crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() };
+        let id = st.reg.create(new, now_ms()).unwrap();
+        let t = st.reg.terminals.get_mut(&id).unwrap();
+        (t.holder, t.instance) = (Some("fake".into()), saved.map(Into::into));
+        let instance = holder.map(Into::into);
+        held.push(proto::HeldTerminal {
+            id,
+            pid: 1,
+            cols: 80,
+            rows: 24,
+            exit: None,
+            raw_offset: 0,
+            saved_offset: 0,
+            instance,
+        });
+    }
+    let welcome = proto::Welcome {
+        version: proto::VERSION,
+        instance: "fake".into(),
+        pid: 0,
+        build: crate::client::build_id(),
+        login_session: None,
+        draining: false,
+        previous: "crash".into(),
+        terminals: held,
+    };
+    core.adopt(&mut st, &welcome, HashMap::new());
+    let instance = |id: u32| st.reg.terminals[&id].instance.clone().unwrap();
+    assert_eq!(instance(1), "held", "the holder knows which program it runs");
+    assert_eq!(instance(2).len(), 32, "a program an older core started gets one");
+    assert_eq!(instance(3), "saved", "a holder that can't say keeps the saved one");
+    drop(st);
+    drop(core);
+    remove_root(&root);
 }
 
 #[test]

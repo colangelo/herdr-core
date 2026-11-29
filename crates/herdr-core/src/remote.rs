@@ -130,6 +130,11 @@ impl Line {
         sink: Option<(Sink, bool)>,
         deadline: Duration,
     ) -> Result<Value, RpcError> {
+        // An older core would ignore the check and act anyway.
+        if !params["if_instance"].is_null() && !self.features.iter().any(|f| f == "max.instance") {
+            let message = format!("{machine}'s hc is older and can't check a terminal's instance");
+            return Err(RpcError::new("needs_update", message, format!("hc machine update {machine}")));
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
         // Too big for one frame would end the whole line: refuse just this call.

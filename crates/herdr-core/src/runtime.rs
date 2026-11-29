@@ -541,6 +541,8 @@ impl Core {
             st.screens.insert(id, screen);
             st.relays.remove(&id); // half a sequence from the old link must not prefix the new
             rec.pid = Some(h.pid);
+            // The holder knows which program it runs; one that can't say keeps ours, or gets one now.
+            rec.instance = h.instance.clone().or(rec.instance.take()).or_else(|| Some(platform::random_hex()));
             rec.cols = h.cols;
             rec.rows = h.rows;
             rec.screen = if exact { "exact" } else { "inexact" }.into();
@@ -721,7 +723,12 @@ impl Core {
                 proto::OUTPUT => self.output(&mut st, id, &payload),
                 proto::SPAWNED | proto::SPAWN_FAILED => {
                     let result = if kind == proto::SPAWNED {
-                        proto::parse::<proto::Spawned>(&payload).map(|s| s.pid).map_err(|e| e.to_string())
+                        let spawned = proto::parse::<proto::Spawned>(&payload).map_err(|e| e.to_string());
+                        let held = spawned.as_ref().ok().and_then(|s| s.instance.clone());
+                        if let Some(t) = st.reg.terminals.get_mut(&id).filter(|t| held.is_some() && t.is_live()) {
+                            t.instance = held; // it may already have run that id
+                        }
+                        spawned.map(|s| s.pid)
                     } else {
                         Err(proto::parse::<proto::SpawnFailed>(&payload).map_or_else(|e| e.to_string(), |f| f.error))
                     };

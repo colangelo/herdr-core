@@ -842,6 +842,13 @@
             "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
             "type": "string"
           },
+          "instance": {
+            "description": "Which program it runs (or ran last): random, made at spawn, kept by its\nholder across core restarts, new when `keep` replaces the program. Give it\nas `if_instance` to act only on that program.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keep": {
             "default": false,
             "description": "Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.",
@@ -1329,6 +1336,13 @@
             "default": "",
             "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
             "type": "string"
+          },
+          "instance": {
+            "description": "Which program it runs (or ran last): random, made at spawn, kept by its\nholder across core restarts, new when `keep` replaces the program. Give it\nas `if_instance` to act only on that program.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "keep": {
             "default": false,
@@ -2133,6 +2147,13 @@
             "kind": "unavailable"
           },
           "message": "unavailable"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.kill",
@@ -2144,6 +2165,18 @@
           "required": false,
           "schema": {
             "description": "Who is calling; a parent looking at its child has seen its news.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`.",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`.",
             "type": [
               "string",
               "null"
@@ -2446,6 +2479,13 @@
             "kind": "needs_framed"
           },
           "message": "needs_framed"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.attach",
@@ -2501,6 +2541,18 @@
             "format": "uint",
             "minimum": 0,
             "type": "integer"
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`.",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -2625,6 +2677,13 @@
             "kind": "cancelled"
           },
           "message": "cancelled"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.send",
@@ -2666,6 +2725,18 @@
               }
             ],
             "description": "Only type if the status is exactly this."
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -2876,6 +2947,13 @@
             "kind": "invalid_params"
           },
           "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.keys",
@@ -2885,6 +2963,18 @@
           "name": "caller",
           "required": false,
           "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.",
             "type": [
               "string",
               "null"

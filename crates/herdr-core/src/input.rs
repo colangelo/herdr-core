@@ -377,11 +377,13 @@ impl Core {
     /// Types `steps` (built by `prepare` from the live state) into terminal `id`.
     /// `quiet`: how long a person must have stopped typing first.
     /// `submits`: also wait for their unfinished draft, releasing immediately on send/clear.
+    /// `if_instance`: only into that program, checked again under each write's lock.
     pub async fn type_in<T>(
         &self,
         id: u32,
         quiet: Duration,
         submits: bool,
+        if_instance: Option<&str>,
         prepare: impl FnOnce(&State, &Terminal) -> Result<(T, Vec<Step>), RpcError>,
     ) -> Result<T, RpcError> {
         let draft = draft_timeout(&self.paths.config);
@@ -414,6 +416,7 @@ impl Core {
                         )
                     })?;
                     t.check_program()?;
+                    t.check_instance(if_instance)?;
                     let left = st.gates.get(&id).map_or(Duration::ZERO, |g| g.wait(quiet, submits, draft));
                     if left.is_zero() {
                         let prepared = prepare(&st, t)?;
@@ -438,10 +441,17 @@ impl Core {
                 tokio::time::sleep(left.min(Duration::from_millis(25))).await;
             }
         };
+        // Once its program was replaced, nothing more is typed: the rest was meant for the old one.
+        let replaced = |st: &State| st.reg.terminals.get(&id).and_then(|t| t.check_instance(if_instance).err());
+        let mut refused = None;
         for step in steps {
             match step {
                 Step::FirstTask(bytes) => {
                     let mut st = self.lock();
+                    refused = replaced(&st);
+                    if refused.is_some() {
+                        break;
+                    }
                     if st.link(id).is_some() {
                         if let Some(t) = st.reg.terminals.get_mut(&id) {
                             t.first_task_turn = Some(t.turn);
@@ -452,7 +462,12 @@ impl Core {
                     }
                 }
                 Step::Write(bytes) | Step::EndDraft(bytes) => {
-                    if let Some(link) = self.lock().link(id) {
+                    let st = self.lock();
+                    refused = replaced(&st);
+                    if refused.is_some() {
+                        break;
+                    }
+                    if let Some(link) = st.link(id) {
                         link.input(id, &bytes);
                     }
                 }
@@ -462,20 +477,31 @@ impl Core {
         let mut st = self.lock();
         let gate = st.gates.entry(id).or_default();
         let held = gate.set_busy(false);
-        if let Some(link) = st.link(id) {
+        // Refused: keys a person typed meanwhile were for the old program too.
+        if let Some(link) = st.link(id).filter(|_| refused.is_none()) {
             link.input(id, &held);
         }
-        Ok(out)
+        match refused {
+            Some(e) => Err(e),
+            None => Ok(out),
+        }
     }
 
     /// Paste + Enter, after a person has paused typing. Refuses a blocked
     /// program (typing would answer its dialog) unless `force`.
-    pub async fn send(&self, id: u32, text: &str, force: bool, only_if: Option<&str>) -> Result<Sent, RpcError> {
-        self.send_message(id, text, force, only_if, false).await
+    pub async fn send(
+        &self,
+        id: u32,
+        text: &str,
+        force: bool,
+        only_if: Option<&str>,
+        if_instance: Option<&str>,
+    ) -> Result<Sent, RpcError> {
+        self.send_message(id, text, force, only_if, if_instance, false).await
     }
 
     pub(crate) async fn send_first_task(&self, id: u32, text: &str) -> Result<Sent, RpcError> {
-        self.send_message(id, text, false, None, true).await
+        self.send_message(id, text, false, None, None, true).await
     }
 
     async fn send_message(
@@ -484,14 +510,16 @@ impl Core {
         text: &str,
         force: bool,
         only_if: Option<&str>,
+        if_instance: Option<&str>,
         first_task: bool,
     ) -> Result<Sent, RpcError> {
         if let Some(t) = self.lock().reg.terminals.get(&id) {
             t.check_program()?;
+            t.check_instance(if_instance)?;
         }
         self.settle(id).await?;
         let (status, turn, reported) = self
-            .type_in(id, quiet(), true, |st, t| {
+            .type_in(id, quiet(), true, if_instance, |st, t| {
                 let word = state_word(t);
                 if word.as_deref() == Some("blocked") && !force {
                     return Err(RpcError::new(
@@ -578,8 +606,13 @@ impl Core {
     }
 
     /// Named keys, after a person has paused typing.
-    pub async fn keys(&self, id: u32, names: &[String]) -> Result<(Option<String>, u64), RpcError> {
-        self.type_in(id, quiet(), false, |st, t| {
+    pub async fn keys(
+        &self,
+        id: u32,
+        names: &[String],
+        if_instance: Option<&str>,
+    ) -> Result<(Option<String>, u64), RpcError> {
+        self.type_in(id, quiet(), false, if_instance, |st, t| {
             let screen = st.screens.get(&id).expect("live terminal has a screen");
             let mut steps = Vec::new();
             for name in names {
@@ -604,7 +637,7 @@ impl Core {
         };
         let before = if reported { -1 } else { self.foreground(id).await };
         let key = self
-            .type_in(id, Duration::ZERO, false, |st, t| {
+            .type_in(id, Duration::ZERO, false, None, |st, t| {
                 let default = if reported { "esc" } else { "ctrl+c" };
                 let key = t.stop.clone().unwrap_or_else(|| default.into());
                 let screen = st.screens.get(&id).expect("live terminal has a screen");

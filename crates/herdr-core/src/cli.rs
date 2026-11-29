@@ -50,7 +50,7 @@ enum Cmd {
     /// Show one terminal.
     Get(TerminalParams),
     /// End a terminal's program (hangup, then escalate).
-    Kill(TerminalParams),
+    Kill(crate::api::KillParams),
     /// Remove a finished terminal.
     Rm(TerminalParams),
     /// Set labels (key=value; key= removes).
