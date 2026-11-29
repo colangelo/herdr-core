@@ -109,6 +109,27 @@ fn automatic_input_requires_support_at_every_hop() {
     }
 }
 
+const INSTANCE: &str = "0123456789abcdef0123456789abcdef";
+
+#[tokio::test]
+async fn a_malformed_instance_is_refused_here_and_never_sent_to_a_far_core() {
+    // The far core may be of a build that accepts any string and echoes it back.
+    let (frames, mut sent) = mpsc::unbounded_channel();
+    let line = Line::new(frames, &json!({"features": ["max.instance"]}));
+    let long = format!("{INSTANCE}0");
+    let upper = INSTANCE.to_uppercase();
+    let bad = [json!("not-an-instance-s3cret"), json!(""), json!("abc123"), json!(upper), json!(long), json!(7)];
+    for if_instance in bad {
+        let params = json!({"terminal": "t1", "if_instance": if_instance});
+        let called = line.call("away", "terminal.send", params, Duration::from_millis(20)).await;
+        let err = called.unwrap_err();
+        assert_eq!(err.kind, "invalid_params", "{if_instance}");
+        let shown = format!("{} {} {}", err.kind, err.message, err.hint);
+        assert!(if_instance.as_str().is_none_or(|v| v.is_empty() || !shown.contains(v)), "echoed: {shown}");
+    }
+    assert!(sent.try_recv().is_err(), "nothing went out on the line");
+}
+
 #[tokio::test]
 async fn an_instance_check_goes_only_to_a_core_that_makes_it() {
     for checks in [false, true] {
@@ -122,12 +143,12 @@ async fn an_instance_check_goes_only_to_a_core_that_makes_it() {
                 .collect()
         };
         for method in ["terminal.send", "terminal.keys", "terminal.kill", "terminal.attach"] {
-            let params = json!({"terminal": "t1", "if_instance": "0123"});
+            let params = json!({"terminal": "t1", "if_instance": INSTANCE});
             let called = line.call("away", method, params, Duration::from_millis(20)).await;
             let sent = calls(method);
             assert_eq!(sent.len(), checks as usize, "{method}");
             if let Some(req) = sent.first() {
-                assert_eq!(req["params"]["if_instance"], "0123", "{method}: the far core gets the check unchanged");
+                assert_eq!(req["params"]["if_instance"], INSTANCE, "{method}: the far core gets the check unchanged");
             }
             if !checks {
                 assert_eq!(called.unwrap_err().kind, "needs_update", "{method}: an older core would act anyway");
