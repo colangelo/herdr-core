@@ -155,6 +155,10 @@ impl Core {
             });
             screen.set_xtversion(&identity);
             st.screens.insert(id, screen);
+            // A viewer from a failed try was shown another program's instance: it must not reach this one.
+            for v in st.viewers.remove(&id).unwrap_or_default() {
+                v.conn.with(|out| out.finish(v.channel, br#"{"reason":"replaced"}"#));
+            }
             // Claim and queue the snapshot before sending: a slow holder never gets a second spawn.
             // If a crash leaves the spawn unrecorded, the next start kills it.
             self.save(&st);

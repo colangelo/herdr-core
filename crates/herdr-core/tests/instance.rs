@@ -88,3 +88,25 @@ fn machine_calls_carry_the_check_to_the_core_that_runs_the_terminal() {
     assert!(!text(&rohan, &t).contains("78"), "the refused send typed nothing");
     assert_eq!(s.json(&["kill", &far, "--if-instance", &there])["reason"], "killed");
 }
+
+#[test]
+fn a_viewer_attached_during_a_failed_replacement_is_closed_before_the_next_try_runs() {
+    let s = Session::new();
+    let config = s.root.join("config/herdr-core/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "shell = [\"hc-missing-shell-p2\"]\n").unwrap();
+    s.json(&["server", "start"]);
+    let t = s.json(&["run", "--bg", "--keep", "sleep", "100"])["address"].as_str().unwrap().to_string();
+    let first = instance(&s, &t);
+    let holder = s.json(&["server", "status"])["holder"]["pid"].as_i64().unwrap();
+    unsafe { libc::kill(holder as i32, libc::SIGKILL) };
+    // The replacement shell cannot start: the terminal waits for its next try, with a screen to attach to.
+    wait_until("a failed try", || {
+        let r = get(&s, &t);
+        r["state"] == "live" && r["pid"].is_null() && r["instance"] != first
+    });
+    let mut viewer = framed::Viewer::attach(&s, &t, 80, 24, json!({}));
+    std::fs::write(&config, format!("shell = [\"/bin/sh\", \"-c\", \"{BYTES}\"]\n")).unwrap();
+    viewer.until("closed by the next try", |v| v.closed.is_some());
+    wait_until("the next program", || get(&s, &t)["pid"].is_number());
+}
