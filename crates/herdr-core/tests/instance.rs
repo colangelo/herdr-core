@@ -110,3 +110,26 @@ fn a_viewer_attached_during_a_failed_replacement_is_closed_before_the_next_try_r
     viewer.until("closed by the next try", |v| v.closed.is_some());
     wait_until("the next program", || get(&s, &t)["pid"].is_number());
 }
+
+#[test]
+fn a_malformed_if_instance_is_refused_and_the_reply_does_not_contain_it() {
+    let s = Session::new();
+    let t = run(&s, &["sh", "-c", BYTES]);
+    let real = instance(&s, &t);
+    let upper = real.to_uppercase();
+    let long = format!("{real}0");
+    for bad in ["not-an-instance-s3cret", "", "abc123", upper.as_str(), long.as_str()] {
+        for act in [vec!["send", t.as_str(), "x"], vec!["keys", t.as_str(), "a"], vec!["kill", t.as_str()]] {
+            let args = [act, vec!["--if-instance", bad]].concat();
+            let (_, e) = s.err(&args);
+            assert_eq!(e["error"]["kind"], "invalid_params", "{args:?}: {e}");
+            assert!(bad.is_empty() || !e.to_string().contains(bad), "the reply repeats the value: {e}");
+        }
+        let mut conn = framed::Framed::open(&s);
+        let refused = conn.call("terminal.attach", json!({"terminal": t, "cols": 80, "rows": 24, "if_instance": bad}));
+        assert_eq!(refused["error"]["data"]["kind"], "invalid_params", "{refused}");
+        assert!(bad.is_empty() || !refused.to_string().contains(bad), "the reply repeats the value: {refused}");
+    }
+    assert_eq!(get(&s, &t)["state"], "live", "the refused kill ended nothing");
+    assert_eq!(s.json(&["kill", &t, "--if-instance", &real])["reason"], "killed");
+}
