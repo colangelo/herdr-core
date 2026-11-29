@@ -286,7 +286,9 @@ paths start at your current folder. Prefer explicit paths for remote work.
   on `terminal.send`, `terminal.keys`, `terminal.interrupt`, `terminal.kill`, `terminal.attach`).
   Give it exactly as reported (32 lowercase hex characters), or the call is `invalid_params`.
   Another program there means `instance_mismatch` and nothing typed or killed; a send whose
-  program changes mid-way stops typing. Cores advertising `max.instance` check it;
+  program changes mid-way stops typing. The instance changes only when core spawns the
+  program: one swapped inside a shell (`exec`) keeps it. To detect that, also check
+  `hc get <t>` (status) or the turn. Cores advertising `max.instance` check it;
   a machine whose core doesn't refuses the call with `needs_update`.
 - Once work is accepted: `hc kill <t>`, then `hc rm <t>`. Only clean up
   terminals you started; `hc ls` includes your user's other live work.

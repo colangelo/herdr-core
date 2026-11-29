@@ -324,7 +324,7 @@ pub struct KillParams {
     /// Who is calling; a parent looking at its child has seen its news.
     #[arg(skip)]
     pub caller: Option<String>,
-    /// Only if it still runs this program (its `instance`); else `instance_mismatch`.
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_instance: Option<String>,
@@ -440,7 +440,7 @@ pub struct AttachParams {
     #[arg(skip)]
     #[serde(default)]
     pub caller: Option<String>,
-    /// Only if it still runs this program (its `instance`); else `instance_mismatch`.
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.
     #[arg(skip)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_instance: Option<String>,
@@ -524,7 +524,7 @@ pub struct SendParams {
     /// bare wait from the same caller waits for this send's turn.
     #[arg(skip)]
     pub caller: Option<String>,
-    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_instance: Option<String>,
@@ -582,7 +582,7 @@ pub struct KeysParams {
     /// Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
     #[arg(required = true)]
     pub keys: Vec<String>,
-    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_instance: Option<String>,
@@ -602,7 +602,7 @@ pub struct InterruptParams {
     /// Seconds to watch for an effect (default 10).
     #[arg(long, value_parser = cli_seconds)]
     pub timeout: Option<f64>,
-    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes. The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too.
     #[arg(long)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub if_instance: Option<String>,
