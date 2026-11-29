@@ -239,7 +239,7 @@ Arguments:
 Options:
       --json                       JSON output even in a terminal
       --timeout <TIMEOUT>          Seconds to watch for an effect (default 10)
-      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too
   -h, --help                       Print help
 ```
 
@@ -271,7 +271,7 @@ Arguments:
   <KEYS>...   Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
 
 Options:
-      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too
       --json                       JSON output even in a terminal
   -h, --help                       Print help
 ```
@@ -287,7 +287,7 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch` The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too
       --json                       JSON output even in a terminal
   -h, --help                       Print help
 ```
@@ -540,7 +540,7 @@ Options:
       --if <STATUS>                Only type if the status is exactly this [possible values: idle, working]
       --wait                       Then wait for the turn this send started
       --timeout <TIMEOUT>          With wait: seconds before it checks in (default: config, else 180)
-      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes The instance changes only when core spawns the program: one swapped inside a shell (`exec`) keeps it, so check status or turn too
   -h, --help                       Print help
 ```
 
