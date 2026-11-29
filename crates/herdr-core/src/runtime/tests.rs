@@ -353,21 +353,23 @@ async fn held_keys_are_not_flushed_into_a_replaced_program() {
     let channel = core.attach(&person, id, request).unwrap();
     while frames.try_recv().is_ok() {}
     let keys = vec!["a".to_string()];
-    let pressing = core.keys(id, &keys, Some(OLD));
-    tokio::pin!(pressing);
-    poll_fn(|cx| {
-        assert!(pressing.as_mut().poll(cx).is_pending(), "the key must pause before it ends");
-        Poll::Ready(())
-    })
-    .await;
-    assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"a"));
-    core.viewer_input(&person, channel, b"Z", false);
-    assert!(frames.try_recv().is_err(), "the person's keys stay held");
-    // As a kept terminal's new shell does, in the last pause: no write follows it to notice.
-    core.lock().reg.terminals.get_mut(&id).unwrap().instance = Some(NEW.into());
-    tokio::time::advance(std::time::Duration::from_secs(1)).await;
-    assert_eq!(pressing.await.unwrap_err().kind, "instance_mismatch");
-    assert!(frames.try_recv().is_err(), "held keys were for the old program");
+    {
+        let pressing = core.keys(id, &keys, Some(OLD));
+        tokio::pin!(pressing);
+        poll_fn(|cx| {
+            assert!(pressing.as_mut().poll(cx).is_pending(), "the key must pause before it ends");
+            Poll::Ready(())
+        })
+        .await;
+        assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"a"));
+        core.viewer_input(&person, channel, b"Z", false);
+        assert!(frames.try_recv().is_err(), "the person's keys stay held");
+        // As a kept terminal's new shell does, in the last pause: no write follows it to notice.
+        core.lock().reg.terminals.get_mut(&id).unwrap().instance = Some(NEW.into());
+        tokio::time::advance(std::time::Duration::from_secs(1)).await;
+        assert_eq!(pressing.await.unwrap_err().kind, "instance_mismatch");
+        assert!(frames.try_recv().is_err(), "held keys were for the old program");
+    }
     drop(core);
     remove_root(&root);
 }
