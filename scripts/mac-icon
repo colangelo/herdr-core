@@ -1,0 +1,21 @@
+#!/bin/sh
+# Remake distribution/macos/AppIcon.icns from distribution/macos/logo.svg
+# (herdr's logo): the macOS icon grid, an 824-point rounded square on a
+# transparent 1024 canvas. Run by hand after changing the logo; needs
+# rsvg-convert and magick (Homebrew librsvg, imagemagick) and iconutil.
+set -eu
+root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+work=$(mktemp -d "${TMPDIR:-/var/tmp}/hc-icon.XXXXXX")
+trap 'rm -rf "$work"' EXIT HUP INT TERM
+rsvg-convert -w 824 -h 824 "$root/distribution/macos/logo.svg" -o "$work/logo.png"
+magick -size 824x824 xc:none -fill white -draw 'roundrectangle 0,0,823,823,185,185' "$work/mask.png"
+magick "$work/logo.png" "$work/mask.png" -compose DstIn -composite \
+  -compose Over -background none -gravity center -extent 1024x1024 "$work/icon.png"
+set_dir="$work/AppIcon.iconset"
+mkdir "$set_dir"
+for size in 16 32 128 256 512; do
+  magick "$work/icon.png" -resize "${size}x${size}" "$set_dir/icon_${size}x${size}.png"
+  double=$((size * 2))
+  magick "$work/icon.png" -resize "${double}x${double}" "$set_dir/icon_${size}x${size}@2x.png"
+done
+iconutil -c icns "$set_dir" -o "$root/distribution/macos/AppIcon.icns"
