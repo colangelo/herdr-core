@@ -4,7 +4,10 @@ set -euo pipefail
 
 bin=${1:?usage: mac-sign herdr-core}
 root=$(cd "$(dirname "$0")/.." && pwd)
-options=(--options runtime --entitlements "$root/distribution/macos-entitlements.plist" --identifier dev.herdr.core)
+. "$root/distribution/macos-identity"
+options=(--options runtime --entitlements "$root/distribution/macos-entitlements.plist" --identifier "$HC_MACOS_IDENTIFIER")
+# Named by team, not certificate: a renewed certificate keeps macOS privacy grants.
+requirement="=designated => identifier \"$HC_MACOS_IDENTIFIER\" and anchor apple generic and certificate leaf[subject.OU] = \"$HC_MACOS_TEAM\""
 sign_target() {
   if [[ -d $bin/Contents/MacOS ]]; then
     codesign --force "${options[@]}" "$@" "$bin/Contents/MacOS/herdr-core"
@@ -47,4 +50,4 @@ identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Develop
 [[ -n $identity ]] || { echo 'mac-sign: no Developer ID Application identity found' >&2; exit 1; }
 # The DYLD entitlement preserves the environment inherited by terminal programs.
 # Keep the signing team and identifier stable across updates for privacy grants.
-sign_target --timestamp --keychain "$keychain" --sign "$identity"
+sign_target --timestamp --keychain "$keychain" --sign "$identity" -r "$requirement"
