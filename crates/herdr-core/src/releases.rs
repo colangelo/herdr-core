@@ -1,4 +1,4 @@
-//! Released builds on releases.herdr.dev: the list (`core/latest.json`, or
+//! Released builds at `DEFAULT_BASE`: the list (`core/latest.json`, or
 //! `core/<version>/manifest.json` for one version) and its checked
 //! downloads. curl, sha256sum/shasum (Windows: its own crypto) and tar do
 //! the work: no HTTP or crypto code in hc for something run this rarely.
@@ -22,15 +22,15 @@ pub struct Target {
     pub sha256: String,
 }
 
+/// The fork's release lists (the `releases` branch); archives are on GitHub Releases.
+pub const DEFAULT_BASE: &str = "https://raw.githubusercontent.com/colangelo/herdr-core/releases";
+
 fn base() -> String {
-    std::env::var("HERDR_RELEASES_URL")
-        .unwrap_or_else(|_| "https://releases.herdr.dev".into())
-        .trim_end_matches('/')
-        .into()
+    std::env::var("HERDR_RELEASES_URL").unwrap_or_else(|_| DEFAULT_BASE.into()).trim_end_matches('/').into()
 }
 
 fn unavailable(why: String) -> RpcError {
-    RpcError::new("unavailable", why, "check your connection; the releases are at releases.herdr.dev")
+    RpcError::new("unavailable", why, format!("check your connection; the releases are at {DEFAULT_BASE}"))
 }
 
 fn curl(url: &str, to: &Path) -> Result<(), RpcError> {

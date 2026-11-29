@@ -88,7 +88,7 @@ enum Cmd {
     Templates,
     /// Swap this hc for another build and restart (terminals keep running).
     Update {
-        /// A herdr-core binary to use (default: download the latest release).
+        /// A herdr-core binary to use (default: download the herdr-max fork's latest release).
         #[arg(long, value_name = "FILE", conflicts_with = "version")]
         from: Option<std::path::PathBuf>,
         /// At least this release (`0.1.4`): nothing changes when this hc is
