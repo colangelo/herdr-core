@@ -171,7 +171,9 @@ pub(super) async fn start(
         let (tx, rx) = tokio::sync::oneshot::channel();
         st.pending.insert(id, tx);
         st.reg.terminals.get_mut(&id).expect("just created").restart_env = p.env;
-        let spawn = proto::Spawn { argv: p.argv, env, cwd, cols, rows };
+        let program = Some(crate::platform::random_hex());
+        st.reg.terminals.get_mut(&id).expect("just created").instance = program.clone();
+        let spawn = proto::Spawn { argv: p.argv, env, cwd, cols, rows, instance: program };
         st.reg.terminals.get_mut(&id).expect("just created").holder = Some(instance);
         // Queue the snapshot before spawning; the next start kills any unrecorded spawn.
         core.save(&st);

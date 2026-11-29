@@ -32,6 +32,11 @@ pub struct Terminal {
     pub restart_delay_ms: u64,
     #[serde(default)]
     pub program_started_ms: Option<u64>,
+    /// Which program it runs (or ran last): random, made at spawn, kept by its
+    /// holder across core restarts, new when `keep` replaces the program. Give it
+    /// as `if_instance` to act only on that program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     /// "live" or "finished".
     pub state: String,
     pub pid: Option<u32>,
@@ -162,6 +167,23 @@ impl Terminal {
         }
         Ok(())
     }
+
+    /// `if_instance`: refuse unless it still runs that program. Callers hold
+    /// the core lock through the act it guards.
+    pub fn check_instance(&self, want: Option<&str>) -> Result<(), RpcError> {
+        match want {
+            Some(want) if self.instance.as_deref() != Some(want) => Err(RpcError::new(
+                "instance_mismatch",
+                format!(
+                    "{} runs instance {} now, not {want}",
+                    self.address,
+                    self.instance.as_deref().unwrap_or("none")
+                ),
+                "its program was replaced: get it again before acting on it",
+            )),
+            _ => Ok(()),
+        }
+    }
 }
 
 /// After `t` and a first digit 1-9, ids count in these 30: no vowels (no
@@ -272,6 +294,7 @@ impl Registry {
                 restart_after_ms: 0,
                 restart_delay_ms: 0,
                 program_started_ms: None,
+                instance: None,
                 state: "live".into(),
                 pid: None,
                 exit_code: None,

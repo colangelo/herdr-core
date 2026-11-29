@@ -43,6 +43,9 @@ pub struct Spawn {
     pub cwd: String,
     pub cols: u16,
     pub rows: u16,
+    /// The program's instance: the holder keeps it and reports it back (absent from older cores).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -98,6 +101,9 @@ pub struct HeldTerminal {
     pub cols: u16,
     pub rows: u16,
     pub exit: Option<Exit>,
+    /// The instance its spawn carried (absent from older holders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -109,6 +115,9 @@ pub struct Foreground {
 #[derive(Serialize, Deserialize)]
 pub struct Spawned {
     pub pid: u32,
+    /// The instance of the program it runs under that id (absent from older holders).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]

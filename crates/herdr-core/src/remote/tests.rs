@@ -110,6 +110,35 @@ fn automatic_input_requires_support_at_every_hop() {
 }
 
 #[tokio::test]
+async fn an_instance_check_goes_only_to_a_core_that_makes_it() {
+    for checks in [false, true] {
+        let (frames, mut sent) = mpsc::unbounded_channel();
+        let line = Line::new(frames, &json!({"features": if checks { vec!["max.instance"] } else { vec![] }}));
+        // The calls sent, not the cancels that follow their timeouts.
+        let mut calls = |method: &str| -> Vec<Value> {
+            std::iter::from_fn(|| sent.try_recv().ok())
+                .map(|frame| serde_json::from_slice::<Value>(&frame[wire::HEADER..]).unwrap())
+                .filter(|req| req["method"] == method)
+                .collect()
+        };
+        for method in ["terminal.send", "terminal.keys", "terminal.kill", "terminal.attach"] {
+            let params = json!({"terminal": "t1", "if_instance": "0123"});
+            let called = line.call("away", method, params, Duration::from_millis(20)).await;
+            let sent = calls(method);
+            assert_eq!(sent.len(), checks as usize, "{method}");
+            if let Some(req) = sent.first() {
+                assert_eq!(req["params"]["if_instance"], "0123", "{method}: the far core gets the check unchanged");
+            }
+            if !checks {
+                assert_eq!(called.unwrap_err().kind, "needs_update", "{method}: an older core would act anyway");
+            }
+        }
+        line.call("away", "terminal.kill", json!({"terminal": "t1"}), Duration::from_millis(20)).await.ok();
+        assert_eq!(calls("terminal.kill").len(), 1, "without a check, any core takes it");
+    }
+}
+
+#[tokio::test]
 async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
     for (feature, confirmed) in [(false, true), (true, false), (true, true)] {
         let root = crate::test_tmp().join(format!(

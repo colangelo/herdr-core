@@ -78,7 +78,9 @@ impl Core {
             .reg
             .terminals
             .values()
+            // One being killed gets no new program: a kill checked against the lost one ends it.
             .filter(|t| t.is_live() && t.keep && t.holder.is_none() && (startup || t.restart_after_ms <= now_ms()))
+            .filter(|t| !st.killing.contains(&t.id()))
             .map(|t| t.id())
             .collect();
         for id in ids {
@@ -98,6 +100,7 @@ impl Core {
             let (env, scope) = crate::api::terminal_env(&self, id, &cwd, env);
             t.scope = Some(scope);
             t.holder = Some(instance);
+            t.instance = Some(crate::platform::random_hex()); // a new program
             t.argv = shell.clone();
             t.cwd = cwd.clone();
             t.template = None;
@@ -110,7 +113,8 @@ impl Core {
             t.submit = None;
             t.stop = None;
             t.paste_gap_ms = None;
-            let spawn = proto::Spawn { argv: t.argv.clone(), env, cwd, cols: t.cols, rows: t.rows };
+            let (argv, instance) = (t.argv.clone(), t.instance.clone());
+            let spawn = proto::Spawn { argv, env, cwd, cols: t.cols, rows: t.rows, instance };
             let identity = t.identity.clone();
             if !restore_screen {
                 let _ = std::fs::remove_file(self.snapshot_path(id));

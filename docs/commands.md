@@ -269,8 +269,9 @@ Arguments:
   <KEYS>...   Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes
+      --json                       JSON output even in a terminal
+  -h, --help                       Print help
 ```
 
 ## hc kill
@@ -284,8 +285,9 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`
+      --json                       JSON output even in a terminal
+  -h, --help                       Print help
 ```
 
 ## hc label
@@ -530,12 +532,13 @@ Arguments:
   <TEXT>      Pasted, then submitted with Enter
 
 Options:
-      --force              Type even if the program is blocked (it may answer its dialog)
-      --json               JSON output even in a terminal
-      --if <STATUS>        Only type if the status is exactly this [possible values: idle, working]
-      --wait               Then wait for the turn this send started
-      --timeout <TIMEOUT>  With wait: seconds before it checks in (default: config, else 180)
-  -h, --help               Print help
+      --force                      Type even if the program is blocked (it may answer its dialog)
+      --json                       JSON output even in a terminal
+      --if <STATUS>                Only type if the status is exactly this [possible values: idle, working]
+      --wait                       Then wait for the turn this send started
+      --timeout <TIMEOUT>          With wait: seconds before it checks in (default: config, else 180)
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes
+  -h, --help                       Print help
 ```
 
 ## hc server

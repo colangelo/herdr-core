@@ -18,6 +18,8 @@ pub const FEATURES: &[&str] = &[
     // This build is the herdr-max fork (its manifest, its signing identity).
     // First, away from the end where upstream adds features.
     "max.fork",
+    // Terminals report their program's `instance`; send, keys, kill and attach take `if_instance`.
+    "max.instance",
     "framed",
     "attach",
     "events",
@@ -94,9 +96,9 @@ methods! { Ctx<'_>;
     "terminal.get" => terminal_get, TerminalParams => Public,
         "One terminal's facts, live or finished.",
         errors ["not_found", "machine_unknown"];
-    "terminal.kill" => terminal_kill, TerminalParams => Public,
+    "terminal.kill" => terminal_kill, KillParams => Public,
         "End the program: hangup, then terminate, then kill. Returns the observed result.",
-        errors ["not_found", "machine_unknown", "unavailable"];
+        errors ["not_found", "machine_unknown", "unavailable", "instance_mismatch"];
     "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live", "unavailable"];
@@ -110,16 +112,16 @@ methods! { Ctx<'_>;
         errors ["not_found", "machine_unknown"];
     "terminal.attach" => terminal_attach, AttachParams => AttachResult,
         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed", "instance_mismatch"];
     "terminal.send" => terminal_send, SendParams => SendResult,
         "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled", "instance_mismatch"];
     "terminal.wait" => terminal_wait, WaitParams => crate::wait::WaitResult,
         "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
         errors ["not_found", "machine_unknown", "invalid_params", "needs_target", "config", "unavailable"];
     "terminal.keys" => terminal_keys, KeysParams => KeysResult,
         "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params", "instance_mismatch"];
     "terminal.interrupt" => terminal_interrupt, InterruptParams => InterruptResult,
         "Press the stop key (esc if it reports status, else ctrl+c), then report what was observed. Never escalates.",
         errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
@@ -328,10 +330,18 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
     result
 }
 
-async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+async fn terminal_kill(core: Ctx<'_>, p: KillParams) -> Result<Public, RpcError> {
     let id = resolve(core, &p.terminal)?;
-    if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
-        core.lock().killing.insert(id);
+    let live = {
+        let mut st = core.lock();
+        let live = st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
+        if live {
+            st.reg.terminals[&id].check_instance(p.if_instance.as_deref())?;
+            st.killing.insert(id); // under the check's lock: no other program starts there now
+        }
+        live
+    };
+    if live {
         core.kill(&[id]).await;
     }
     core.saw(p.caller.as_deref(), id); // covers the exit it caused
@@ -475,6 +485,7 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
         size: (p.cols, p.rows),
         display: p.display,
         resumed: p.resumed,
+        if_instance: p.if_instance,
     };
     let channel = core.attach(conn, id, req)?;
     Ok(AttachResult {
@@ -489,7 +500,8 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
     let id = resolve(core, &p.terminal)?;
     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
-    let sent = core.send(id, &text, p.force, p.only_if.map(|w| word(&w)).as_deref()).await?;
+    let only_if = p.only_if.map(|w| word(&w));
+    let sent = core.send(id, &text, p.force, only_if.as_deref(), p.if_instance.as_deref()).await?;
     if let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) {
         let mut st = core.lock();
         if let Some(c) = st
@@ -559,7 +571,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, RpcError> + S
 
 async fn terminal_keys(core: Ctx<'_>, p: KeysParams) -> Result<KeysResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
-    let (status, turn) = core.keys(id, &p.keys).await?;
+    let (status, turn) = core.keys(id, &p.keys, p.if_instance.as_deref()).await?;
     core.saw(p.caller.as_deref(), id);
     core.flush_observed().await?;
     Ok(KeysResult { status, turn })

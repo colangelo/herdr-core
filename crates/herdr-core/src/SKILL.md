@@ -279,6 +279,14 @@ paths start at your current folder. Prefer explicit paths for remote work.
   reading it can match old output. Saved screens are consumed or discarded once; a power cut
   that saves nothing starts blank. Streams end on loss; reattach after the
   restarted event. Pending input/attach may be unavailable: retry after recovery.
+- Each program a terminal runs has an `instance` (in `run`, `get`, `ls`, attach
+  and events): it stays through core restarts and changes when a kept terminal
+  gets its new shell. To act only on the program you saw, pass it:
+  `hc send <t> <text> --if-instance <i>` (also `keys` and `kill`; API: `if_instance`
+  on `terminal.send`, `terminal.keys`, `terminal.kill`, `terminal.attach`). Another
+  program there means `instance_mismatch` and nothing typed or killed; a send whose
+  program changes mid-way stops typing. Cores advertising `max.instance` check it;
+  a machine whose core doesn't refuses the call with `needs_update`.
 - Once work is accepted: `hc kill <t>`, then `hc rm <t>`. Only clean up
   terminals you started; `hc ls` includes your user's other live work.
 - `hc update` also restarts an older running core when the installed binary

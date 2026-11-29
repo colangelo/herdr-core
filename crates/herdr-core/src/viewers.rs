@@ -63,6 +63,8 @@ pub struct AttachRequest {
     pub size: (u16, u16),
     pub display: Display,
     pub resumed: bool,
+    /// Only to that program. A program's end closes its viewers, so a stream never spans two.
+    pub if_instance: Option<String>,
 }
 
 impl Core {
@@ -71,6 +73,7 @@ impl Core {
         let mut st = self.lock();
         if let Some(t) = st.reg.terminals.get(&id) {
             t.check_program()?;
+            t.check_instance(req.if_instance.as_deref())?;
         }
         if !st.screens.contains_key(&id) {
             return Err(RpcError::new(

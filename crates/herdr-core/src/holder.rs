@@ -26,6 +26,8 @@ struct Term {
     rows: u16,
     tail: VecDeque<u8>,
     exit: Option<Exit>,
+    /// Which program this is, as its spawn said; reported back to every core.
+    instance: Option<String>,
     reader_done: bool,
     /// Since when its output could drain; None while its reader waits for a
     /// core that fell behind. An exit waits for its output from then on.
@@ -207,7 +209,8 @@ impl Holder {
                     .iter()
                     .map(|id| {
                         let t = &st.terms[id];
-                        HeldTerminal { id: *id, pid: t.pid, cols: t.cols, rows: t.rows, exit: t.exit }
+                        let instance = t.instance.clone();
+                        HeldTerminal { id: *id, pid: t.pid, cols: t.cols, rows: t.rows, exit: t.exit, instance }
                     })
                     .collect(),
             };
@@ -316,7 +319,8 @@ impl Holder {
     fn spawn(self: &Arc<Self>, id: u32, spec: proto::Spawn) {
         let mut st = self.lock();
         if let Some(t) = st.terms.get(&id) {
-            let frame = proto::json_frame(proto::SPAWNED, id, &proto::Spawned { pid: t.pid });
+            let frame =
+                proto::json_frame(proto::SPAWNED, id, &proto::Spawned { pid: t.pid, instance: t.instance.clone() });
             return self.to_core(&mut st, &frame);
         }
         if self.draining.load(std::sync::atomic::Ordering::SeqCst) {
@@ -355,6 +359,7 @@ impl Holder {
                         rows: spec.rows,
                         tail: VecDeque::new(),
                         exit: None,
+                        instance: spec.instance.clone(),
                         reader_done: false,
                         drains_since: Some(Instant::now()),
                     },
@@ -362,7 +367,7 @@ impl Holder {
                 let (holder, waiter) = (self.clone(), self.clone());
                 std::thread::spawn(move || holder.pump(id, reader));
                 std::thread::spawn(move || waiter.reap(id, child));
-                proto::json_frame(proto::SPAWNED, id, &proto::Spawned { pid })
+                proto::json_frame(proto::SPAWNED, id, &proto::Spawned { pid, instance: spec.instance })
             }
         };
         self.to_core(&mut st, &frame);

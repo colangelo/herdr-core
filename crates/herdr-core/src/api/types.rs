@@ -317,6 +317,20 @@ pub struct TerminalParams {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct KillParams {
+    /// The terminal: `t7`, a name, or `machine/t7`.
+    #[arg(default_value = "", hide_default_value = true)]
+    pub terminal: String,
+    /// Who is calling; a parent looking at its child has seen its news.
+    #[arg(skip)]
+    pub caller: Option<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct ListParams {
     /// Include finished terminals.
     #[arg(long)]
@@ -426,6 +440,10 @@ pub struct AttachParams {
     #[arg(skip)]
     #[serde(default)]
     pub caller: Option<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -506,6 +524,10 @@ pub struct SendParams {
     /// bare wait from the same caller waits for this send's turn.
     #[arg(skip)]
     pub caller: Option<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -560,6 +582,10 @@ pub struct KeysParams {
     /// Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
     #[arg(required = true)]
     pub keys: Vec<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes.
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
