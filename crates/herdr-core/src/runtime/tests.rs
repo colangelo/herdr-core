@@ -284,6 +284,9 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
     remove_root(&root);
 }
 
+const OLD: &str = "0123456789abcdef0123456789abcdef";
+const NEW: &str = "fedcba9876543210fedcba9876543210";
+
 #[tokio::test(start_paused = true)]
 async fn a_send_checked_against_one_program_types_nothing_into_its_replacement() {
     use std::future::{Future, poll_fn};
@@ -296,14 +299,14 @@ async fn a_send_checked_against_one_program_types_nothing_into_its_replacement()
         let id =
             st.reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
         let t = st.reg.terminals.get_mut(&id).unwrap();
-        (t.holder, t.instance) = (Some("fake".into()), Some("old".into()));
+        (t.holder, t.instance) = (Some("fake".into()), Some(OLD.into()));
         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
         st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
         id
     };
     let replace = |instance: &str| core.lock().reg.terminals.get_mut(&id).unwrap().instance = Some(instance.into());
     {
-        let sending = core.send(id, "abc", false, None, Some("old"));
+        let sending = core.send(id, "abc", false, None, Some(OLD));
         tokio::pin!(sending);
         poll_fn(|cx| {
             assert!(sending.as_mut().poll(cx).is_pending(), "the paste must pause before submit");
@@ -311,17 +314,17 @@ async fn a_send_checked_against_one_program_types_nothing_into_its_replacement()
         })
         .await;
         assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"abc"));
-        replace("new"); // as a kept terminal's new shell does, between paste and Enter
+        replace(NEW); // as a kept terminal's new shell does, between paste and Enter
         tokio::time::advance(crate::input::PASTE_GAP).await;
         let refused = sending.await.err().expect("its program changed");
         assert_eq!(refused.kind, "instance_mismatch");
-        assert!(refused.message.contains("runs instance new now, not old"), "{}", refused.message);
+        assert!(refused.message.contains(&format!("runs instance {NEW} now, not {OLD}")), "{}", refused.message);
         assert!(frames.try_recv().is_err(), "no Enter for the new program");
     }
     let keys = vec!["a".to_string()];
-    assert_eq!(core.keys(id, &keys, Some("old")).await.unwrap_err().kind, "instance_mismatch");
+    assert_eq!(core.keys(id, &keys, Some(OLD)).await.unwrap_err().kind, "instance_mismatch");
     assert!(frames.try_recv().is_err(), "a stale check types nothing");
-    core.keys(id, &keys, Some("new")).await.unwrap();
+    core.keys(id, &keys, Some(NEW)).await.unwrap();
     assert_eq!(frames.try_recv().unwrap(), proto::frame(proto::INPUT, id, b"a"));
     drop(core);
     remove_root(&root);
@@ -341,7 +344,7 @@ async fn held_keys_are_not_flushed_into_a_replaced_program() {
         let id =
             st.reg.create(crate::terminals::NewTerminal { argv: vec!["sh".into()], ..Default::default() }, 0).unwrap();
         let t = st.reg.terminals.get_mut(&id).unwrap();
-        (t.holder, t.instance) = (Some("fake".into()), Some("old".into()));
+        (t.holder, t.instance) = (Some("fake".into()), Some(OLD.into()));
         st.screens.insert(id, Screen::new(80, 24, 1 << 20));
         st.holders.push(Link { writer, pid: 0, instance: "fake".into(), current: true, bye, bye_rx: None });
         id
@@ -359,7 +362,7 @@ async fn held_keys_are_not_flushed_into_a_replaced_program() {
     let channel = core.attach(&person, id, request).unwrap();
     while frames.try_recv().is_ok() {}
     let keys = vec!["a".to_string()];
-    let pressing = core.keys(id, &keys, Some("old"));
+    let pressing = core.keys(id, &keys, Some(OLD));
     tokio::pin!(pressing);
     poll_fn(|cx| {
         assert!(pressing.as_mut().poll(cx).is_pending(), "the key must pause before it ends");
@@ -370,7 +373,7 @@ async fn held_keys_are_not_flushed_into_a_replaced_program() {
     core.viewer_input(&person, channel, b"Z", false);
     assert!(frames.try_recv().is_err(), "the person's keys stay held");
     // As a kept terminal's new shell does, in the last pause: no write follows it to notice.
-    core.lock().reg.terminals.get_mut(&id).unwrap().instance = Some("new".into());
+    core.lock().reg.terminals.get_mut(&id).unwrap().instance = Some(NEW.into());
     tokio::time::advance(std::time::Duration::from_secs(1)).await;
     assert_eq!(pressing.await.unwrap_err().kind, "instance_mismatch");
     assert!(frames.try_recv().is_err(), "held keys were for the old program");

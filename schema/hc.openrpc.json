@@ -2149,6 +2149,13 @@
           "message": "unavailable"
         },
         {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
           "code": -32000,
           "data": {
             "kind": "instance_mismatch"
@@ -2479,6 +2486,13 @@
             "kind": "needs_framed"
           },
           "message": "needs_framed"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
         },
         {
           "code": -32000,

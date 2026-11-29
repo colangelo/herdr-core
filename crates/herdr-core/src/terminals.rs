@@ -174,6 +174,7 @@ impl Terminal {
     /// `if_instance`: refuse unless it still runs that program. Callers hold
     /// the core lock through the act it guards.
     pub fn check_instance(&self, want: Option<&str>) -> Result<(), RpcError> {
+        valid_instance(want)?;
         match want {
             Some(want) if self.instance.as_deref() != Some(want) => Err(RpcError::new(
                 "instance_mismatch",
@@ -187,6 +188,19 @@ impl Terminal {
             _ => Ok(()),
         }
     }
+}
+
+/// An `if_instance` is exactly what `random_hex` makes. A refusal never repeats what it was given.
+pub fn valid_instance(want: Option<&str>) -> Result<(), RpcError> {
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    if want.is_none_or(|w| w.len() == 32 && w.bytes().all(hex)) {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "invalid_params",
+        "if_instance must be exactly 32 lowercase hex characters",
+        "use the `instance` the terminal reports (hc get <t>)",
+    ))
 }
 
 /// After `t` and a first digit 1-9, ids count in these 30: no vowels (no

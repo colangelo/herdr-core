@@ -98,7 +98,7 @@ methods! { Ctx<'_>;
         errors ["not_found", "machine_unknown"];
     "terminal.kill" => terminal_kill, KillParams => Public,
         "End the program: hangup, then terminate, then kill. Returns the observed result.",
-        errors ["not_found", "machine_unknown", "unavailable", "instance_mismatch"];
+        errors ["not_found", "machine_unknown", "unavailable", "invalid_params", "instance_mismatch"];
     "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live", "unavailable"];
@@ -112,7 +112,7 @@ methods! { Ctx<'_>;
         errors ["not_found", "machine_unknown"];
     "terminal.attach" => terminal_attach, AttachParams => AttachResult,
         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed", "instance_mismatch"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed", "invalid_params", "instance_mismatch"];
     "terminal.send" => terminal_send, SendParams => SendResult,
         "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
         errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled", "instance_mismatch"];
@@ -331,6 +331,7 @@ async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcErr
 }
 
 async fn terminal_kill(core: Ctx<'_>, p: KillParams) -> Result<Public, RpcError> {
+    crate::terminals::valid_instance(p.if_instance.as_deref())?;
     let id = resolve(core, &p.terminal)?;
     let live = {
         let mut st = core.lock();
