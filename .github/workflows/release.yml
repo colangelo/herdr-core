@@ -25,6 +25,8 @@ env:
 
 jobs:
   build:
+    # herdr-max fork: releases are built and signed on the build Mac (just release).
+    if: github.repository == 'herdrdev/herdr-core'
     strategy:
       fail-fast: true
       matrix:
@@ -192,7 +194,8 @@ jobs:
     # old tag's run, which would point latest.json back at that version.
     # sign-windows may be skipped, not failed.
     if: >-
-      !cancelled() && needs.build.result == 'success' && needs.sign-windows.result != 'failure'
+      github.repository == 'herdrdev/herdr-core'
+      && !cancelled() && needs.build.result == 'success' && needs.sign-windows.result != 'failure'
       && github.event_name == 'push' && github.ref_type == 'tag' && github.triggering_actor == 'ogulcancelik'
     # The R2 keys live here, usable only from v* tags.
     environment: release

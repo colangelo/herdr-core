@@ -84,8 +84,26 @@ fn script(s: &Scratch, name: &str, args: impl IntoIterator<Item = impl AsRef<OsS
         .env("PATH", format!("{}:{}", s.root.join("tools").display(), std::env::var("PATH").unwrap()))
         .env("CALLS", s.root.join("calls"))
         .env_remove("APPLE_CERTIFICATE_P12")
-        .env_remove("APPLE_CERTIFICATE_PASSWORD");
+        .env_remove("APPLE_CERTIFICATE_PASSWORD")
+        .env_remove("HC_SIGN_IDENTITY");
     cmd
+}
+
+#[test]
+fn mac_sign_uses_a_keychain_identity_with_the_designated_requirement() {
+    let s = Scratch::new();
+    stub(&s, "codesign", "exit 0");
+    std::fs::create_dir_all(s.root.join("herdr-core/Contents/MacOS")).unwrap();
+    let out = script(&s, "mac-sign", [s.root.join("herdr-core")]).env("HC_SIGN_IDENTITY", "Test ID").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let calls = std::fs::read_to_string(s.root.join("calls")).unwrap();
+    let signs: Vec<_> = calls.lines().filter(|line| line.starts_with("codesign --force")).collect();
+    assert_eq!(signs.len(), 2, "{calls}");
+    for sign in signs {
+        for option in ["--timestamp", "--options runtime", "--sign Test ID", &format!("-r ={DESIGNATED}")] {
+            assert!(sign.contains(option), "{option}: {sign}");
+        }
+    }
 }
 
 #[test]

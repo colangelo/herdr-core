@@ -117,3 +117,9 @@ release-publish version:
 [default]
 list:
     @just --list
+
+# herdr-max fork: build, sign and check a release on this Mac (it takes the heavy lock itself).
+# `just release --publish` also uploads it and moves the release list; only with ac's go.
+[unix]
+release *args:
+    bash scripts/release-fork.sh {{args}}

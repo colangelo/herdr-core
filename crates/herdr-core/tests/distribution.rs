@@ -74,6 +74,7 @@ impl Releases {
                         .args(args)
                         .env_remove("APPLE_CERTIFICATE_P12")
                         .env_remove("APPLE_CERTIFICATE_PASSWORD")
+                        .env_remove("HC_SIGN_IDENTITY")
                         .output()
                         .unwrap();
                     assert!(out.status.success(), "{script}: {out:?}");

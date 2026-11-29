@@ -15,6 +15,11 @@ sign_target() {
   codesign --force "${options[@]}" "$@" "$bin"
   codesign --verify --strict "$bin"
 }
+# A keychain identity (just release on the build Mac): the same team, no .p12.
+if [[ -n ${HC_SIGN_IDENTITY:-} ]]; then
+  sign_target --timestamp --sign "$HC_SIGN_IDENTITY" -r "$requirement"
+  exit 0
+fi
 if [[ -z ${APPLE_CERTIFICATE_P12:-} && -z ${APPLE_CERTIFICATE_PASSWORD:-} ]]; then
   sign_target --sign -
   exit 0
