@@ -236,9 +236,10 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --json               JSON output even in a terminal
-      --timeout <TIMEOUT>  Seconds to watch for an effect (default 10)
-  -h, --help               Print help
+      --json                       JSON output even in a terminal
+      --timeout <TIMEOUT>          Seconds to watch for an effect (default 10)
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes
+  -h, --help                       Print help
 ```
 
 ## hc keep
