@@ -7,7 +7,8 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 . "$root/distribution/macos-identity"
 version=$("$bin" --version)
 version=${version#hc }
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$root/distribution/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$bin" "$app/Contents/MacOS/herdr-core"
 chmod 755 "$app/Contents/MacOS/herdr-core"
 sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s/@NAME@/$HC_MACOS_NAME/g" \
