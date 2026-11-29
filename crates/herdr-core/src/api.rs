@@ -15,6 +15,9 @@ use std::time::Duration;
 
 pub const GENERATION: u32 = 1;
 pub const FEATURES: &[&str] = &[
+    // This build is the herdr-max fork (its manifest, its signing identity).
+    // First, away from the end where upstream adds features.
+    "max.fork",
     "framed",
     "attach",
     "events",

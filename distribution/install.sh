@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs herdr-core (hc), or updates it:
 #
-#   curl -fsSL https://releases.herdr.dev/core/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/colangelo/herdr-core/releases/core/install.sh | sh
 #
 # Into ~/.local/bin/herdr-core, with `hc` beside it only if no `hc` exists
 # (some window managers ship one). An hc that is already there is swapped
@@ -10,7 +10,7 @@
 # HERDR_RELEASES_URL points elsewhere (tests).
 set -eu
 
-releases=${HERDR_RELEASES_URL:-https://releases.herdr.dev}
+releases=${HERDR_RELEASES_URL:-https://raw.githubusercontent.com/colangelo/herdr-core/releases}
 bin=${HC_INSTALL_DIR:-$HOME/.local/bin}
 
 say() { printf '%s\n' "$*"; }
@@ -97,7 +97,7 @@ if [ "$bundle" = 1 ] && [ -x "$tmp/Herdr Core.app/Contents/MacOS/herdr-core" ]; 
     }' || fail "$candidate is older than $installed; use hc update --from with --force to downgrade"
   fi
   case "$releases" in
-    https://releases.herdr.dev | https://releases.herdr.dev/)
+    https://raw.githubusercontent.com/colangelo/herdr-core/releases | https://raw.githubusercontent.com/colangelo/herdr-core/releases/)
       /usr/bin/codesign --verify --strict -R '=identifier "dev.herdr.max.core" and anchor apple generic and certificate leaf[subject.OU] = "CW56R63WQF"' "$tmp/Herdr Core.app" || fail "not a signed Herdr release" ;;
   esac
   "$bundled" --hc-install-bundle "$bundled" "$bin/herdr-core" || fail "installing Herdr Core.app failed"
