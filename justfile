@@ -112,3 +112,8 @@ release-publish version:
     git tag v{{version}}
     git push origin v{{version}}
     @echo "v{{version}} tagged: the release workflow builds and publishes it"
+
+# herdr-max fork: bare `just` lists the recipes (house rule).
+[default]
+list:
+    @just --list
