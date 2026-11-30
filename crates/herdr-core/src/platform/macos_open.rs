@@ -17,6 +17,9 @@ const THIS_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The first open asks for permission to notify; the answer can take a while.
 const AUTHORIZATION_WAIT: Duration = Duration::from_secs(30);
 const DELIVERY_WAIT: Duration = Duration::from_secs(5);
+/// A core that accepts the connection but does not answer within this is
+/// reported as not answering; the open never starts a second one beside it.
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const UN_AUTHORIZATION_ALERT: usize = 1 << 2;
 
 /// Whether LaunchServices opened this process as the app: no arguments
@@ -44,6 +47,7 @@ pub(super) fn opened_by_launch_services(
 #[derive(Debug, PartialEq)]
 pub(super) enum Found {
     Running { version: String, terminals: u64 },
+    NotAnswering(String),
     Starting,
     Failed(String),
 }
@@ -56,6 +60,7 @@ pub(super) fn message(found: &Found) -> String {
             let app = if version == THIS_VERSION { String::new() } else { format!(" (this app: {THIS_VERSION})") };
             format!("{NAME} {version} is running · {terminals} {word}{app}")
         }
+        Found::NotAnswering(why) => format!("{NAME} is not answering (this app: {THIS_VERSION}): {why}"),
         Found::Starting => format!("{NAME} {THIS_VERSION} is starting…"),
         Found::Failed(why) => format!("{NAME} {THIS_VERSION} could not start: {why}"),
     }
@@ -101,15 +106,26 @@ fn open() {
     }
 }
 
-/// The default core's status, without starting one.
+/// The default core's status, without starting one; `None` when nobody listens.
 fn running() -> Option<Found> {
     let paths = crate::paths::Paths::from_env().ok()?;
     let stream = crate::client::connect_existing(&paths)?;
-    let status = crate::client::call(&stream, "server.status", json!({})).ok()?;
-    Some(Found::Running {
-        version: status["version"].as_str().unwrap_or(THIS_VERSION).to_string(),
-        terminals: status["live"].as_u64().unwrap_or(0),
-    })
+    Some(probe(&stream, PROBE_TIMEOUT))
+}
+
+/// Asks a connected core for its status, waiting at most `limit` for it.
+fn probe(stream: &crate::platform::Stream, limit: Duration) -> Found {
+    let bounded = stream.set_read_timeout(Some(limit)).and_then(|()| stream.set_write_timeout(Some(limit)));
+    if let Err(error) = bounded {
+        return Found::NotAnswering(error.to_string());
+    }
+    match crate::client::call(stream, "server.status", json!({})) {
+        Ok(status) => Found::Running {
+            version: status["version"].as_str().unwrap_or(THIS_VERSION).to_string(),
+            terminals: status["live"].as_u64().unwrap_or(0),
+        },
+        Err(error) => Found::NotAnswering(error.message),
+    }
 }
 
 /// An accessory app that finished launching: LaunchServices then treats the
@@ -268,8 +284,31 @@ mod tests {
             format!("{NAME} 0.1.21 is running · 3 terminals (this app: {THIS_VERSION})")
         );
         assert_eq!(message(&Found::Starting), format!("{NAME} {THIS_VERSION} is starting…"));
+        assert!(message(&Found::NotAnswering("timed out".into())).contains(&format!("(this app: {THIS_VERSION})")));
         assert!(
             message(&Found::Failed("no shell".into())).starts_with(&format!("{NAME} {THIS_VERSION} could not start"))
         );
+    }
+
+    #[test]
+    fn a_core_that_never_answers_is_reported_in_bounded_time() {
+        let (ours, _silent) = std::os::unix::net::UnixStream::pair().unwrap();
+        let started = Instant::now();
+        let found = probe(&ours, Duration::from_millis(200));
+        assert!(matches!(found, Found::NotAnswering(_)), "{found:?}");
+        assert!(started.elapsed() < Duration::from_secs(3), "took {:?}", started.elapsed());
+    }
+
+    #[test]
+    fn a_core_that_answers_reports_its_version_and_terminals() {
+        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let core = std::thread::spawn(move || {
+            let mut line = String::new();
+            std::io::BufRead::read_line(&mut std::io::BufReader::new(&theirs), &mut line).unwrap();
+            let reply = json!({"jsonrpc": "2.0", "id": 1, "result": {"version": "9.9.9", "live": 4}});
+            std::io::Write::write_all(&mut &theirs, format!("{reply}\n").as_bytes()).unwrap();
+        });
+        assert_eq!(probe(&ours, Duration::from_secs(5)), Found::Running { version: "9.9.9".into(), terminals: 4 });
+        core.join().unwrap();
     }
 }
