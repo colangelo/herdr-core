@@ -180,7 +180,8 @@ mod macos_launchd;
 mod macos_login;
 #[cfg(target_os = "macos")]
 mod macos_objc;
-
+#[cfg(target_os = "macos")]
+mod macos_open;
 #[cfg(target_os = "macos")]
 mod macos_responsibility;
 #[cfg(target_os = "macos")]
@@ -216,6 +217,7 @@ pub fn foreground_tracks_jobs() -> bool {
 pub fn daemon_startup() -> bool {
     #[cfg(target_os = "macos")]
     {
+        macos_open::startup();
         macos_login::startup();
         macos_bundle::installer_startup();
         macos_responsibility::holder_startup();

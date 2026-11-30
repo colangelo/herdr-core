@@ -1,0 +1,275 @@
+//! Opening Herdr Core.app from Finder or Spotlight (fork issue 478). The app
+//! has no window: it checks in with AppKit so Finder sees a finished launch,
+//! starts the core if none runs, posts one notification that names the
+//! version, and exits.
+
+use std::ffi::{OsString, c_void};
+use std::sync::atomic::{AtomicI8, Ordering};
+use std::time::{Duration, Instant};
+
+use serde_json::json;
+
+use super::macos_objc::{GlobalBlock, Id, Runtime, Sel};
+
+const IDENTIFIER: &str = env!("HC_MACOS_IDENTIFIER");
+const NAME: &str = env!("HC_MACOS_NAME");
+const THIS_VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The first open asks for permission to notify; the answer can take a while.
+const AUTHORIZATION_WAIT: Duration = Duration::from_secs(30);
+const DELIVERY_WAIT: Duration = Duration::from_secs(5);
+const UN_AUTHORIZATION_ALERT: usize = 1 << 2;
+
+/// Whether LaunchServices opened this process as the app: no arguments
+/// (or only an old `-psn_` one), launchd as the parent, and LaunchServices'
+/// own markers for this bundle. A terminal `hc` with no arguments has a shell
+/// as its parent, and the core's own launchd jobs carry arguments.
+pub(super) fn opened_by_launch_services(
+    args: &[OsString],
+    parent: u32,
+    service: Option<&str>,
+    bundle_id: Option<&str>,
+) -> bool {
+    let no_args = match args {
+        [] => true,
+        [only] => only.to_str().is_some_and(|a| a.starts_with("-psn_")),
+        _ => false,
+    };
+    let marked = service
+        .is_some_and(|s| s.strip_prefix("application.").is_some_and(|r| r.starts_with(&format!("{IDENTIFIER}."))))
+        || bundle_id == Some(IDENTIFIER);
+    no_args && parent == 1 && marked
+}
+
+/// What the open found, for its one notification.
+#[derive(Debug, PartialEq)]
+pub(super) enum Found {
+    Running { version: String, terminals: u64 },
+    Starting,
+    Failed(String),
+}
+
+/// The notification's text: it always names the version (ac, 2026-12-01).
+pub(super) fn message(found: &Found) -> String {
+    match found {
+        Found::Running { version, terminals } => {
+            let word = if *terminals == 1 { "terminal" } else { "terminals" };
+            let app = if version == THIS_VERSION { String::new() } else { format!(" (this app: {THIS_VERSION})") };
+            format!("{NAME} {version} is running · {terminals} {word}{app}")
+        }
+        Found::Starting => format!("{NAME} {THIS_VERSION} is starting…"),
+        Found::Failed(why) => format!("{NAME} {THIS_VERSION} could not start: {why}"),
+    }
+}
+
+/// Run before anything else: a Finder or Spotlight open never reaches the CLI.
+pub fn startup() {
+    let args: Vec<OsString> = std::env::args_os().skip(1).collect();
+    // SAFETY: getppid has no preconditions.
+    let parent = unsafe { libc::getppid() } as u32;
+    let service = std::env::var("XPC_SERVICE_NAME").ok();
+    let bundle_id = std::env::var("__CFBundleIdentifier").ok();
+    if !opened_by_launch_services(&args, parent, service.as_deref(), bundle_id.as_deref()) {
+        return;
+    }
+    open();
+    std::process::exit(0);
+}
+
+fn open() {
+    let runtime = match Runtime::load(&[
+        c"/System/Library/Frameworks/AppKit.framework/AppKit",
+        c"/System/Library/Frameworks/UserNotifications.framework/UserNotifications",
+    ]) {
+        Ok(runtime) => runtime,
+        Err(error) => {
+            eprintln!("hc: {error}");
+            return;
+        }
+    };
+    check_in(&runtime);
+    let notifier = Notifier::authorize(&runtime);
+    match running() {
+        Some(found) => notifier.post(&runtime, &message(&found)),
+        None => {
+            notifier.post(&runtime, &message(&Found::Starting));
+            let started = super::macos_login::current_bundle_exe()
+                .and_then(|exe| super::macos_login::start_core_from_login_shell(&exe));
+            if let Err(error) = started {
+                notifier.post(&runtime, &message(&Found::Failed(error.to_string())));
+            }
+        }
+    }
+}
+
+/// The default core's status, without starting one.
+fn running() -> Option<Found> {
+    let paths = crate::paths::Paths::from_env().ok()?;
+    let stream = crate::client::connect_existing(&paths)?;
+    let status = crate::client::call(&stream, "server.status", json!({})).ok()?;
+    Some(Found::Running {
+        version: status["version"].as_str().unwrap_or(THIS_VERSION).to_string(),
+        terminals: status["live"].as_u64().unwrap_or(0),
+    })
+}
+
+/// An accessory app that finished launching: LaunchServices then treats the
+/// exit as a normal quit, not the "is not open anymore" failure.
+fn check_in(runtime: &Runtime) {
+    // SAFETY: sharedApplication, setActivationPolicy: and finishLaunching have
+    // these signatures; NSApplication exists once AppKit is loaded.
+    unsafe {
+        let object: unsafe extern "C" fn(Id, Sel) -> Id = runtime.send();
+        let policy: unsafe extern "C" fn(Id, Sel, isize) -> i8 = runtime.send();
+        let finish: unsafe extern "C" fn(Id, Sel) = runtime.send();
+        let class = runtime.class(c"NSApplication");
+        if class.is_null() {
+            return;
+        }
+        let app = object(class, runtime.sel(c"sharedApplication"));
+        if app.is_null() {
+            return;
+        }
+        policy(app, runtime.sel(c"setActivationPolicy:"), 1);
+        finish(app, runtime.sel(c"finishLaunching"));
+    }
+}
+
+/// -1 while waiting; then 1 granted or delivered, 0 denied or failed.
+static AUTHORIZED: AtomicI8 = AtomicI8::new(-1);
+static DELIVERED: AtomicI8 = AtomicI8::new(-1);
+
+unsafe extern "C" fn authorized(_block: *mut c_void, granted: i8, _error: Id) {
+    AUTHORIZED.store(i8::from(granted != 0), Ordering::SeqCst);
+}
+
+unsafe extern "C" fn delivered(_block: *mut c_void, error: Id) {
+    DELIVERED.store(i8::from(error.is_null()), Ordering::SeqCst);
+}
+
+type AuthorizedFn = unsafe extern "C" fn(*mut c_void, i8, Id);
+type DeliveredFn = unsafe extern "C" fn(*mut c_void, Id);
+
+fn wait(flag: &AtomicI8, limit: Duration) -> i8 {
+    let deadline = Instant::now() + limit;
+    while flag.load(Ordering::SeqCst) < 0 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    flag.load(Ordering::SeqCst)
+}
+
+/// `UNUserNotificationCenter`, once authorization was asked for.
+struct Notifier {
+    center: Id,
+    allowed: bool,
+}
+
+impl Notifier {
+    fn authorize(runtime: &Runtime) -> Self {
+        let class = runtime.class(c"UNUserNotificationCenter");
+        let Ok(block) = GlobalBlock::leak(authorized as AuthorizedFn) else {
+            return Self { center: std::ptr::null_mut(), allowed: false };
+        };
+        if class.is_null() {
+            return Self { center: std::ptr::null_mut(), allowed: false };
+        }
+        // SAFETY: currentNotificationCenter and requestAuthorizationWithOptions:
+        // completionHandler: have these signatures; the block is global and
+        // leaked, so the center may call it on any queue at any time.
+        let center = unsafe {
+            let object: unsafe extern "C" fn(Id, Sel) -> Id = runtime.send();
+            let request: unsafe extern "C" fn(Id, Sel, usize, *mut GlobalBlock<AuthorizedFn>) = runtime.send();
+            let center = object(class, runtime.sel(c"currentNotificationCenter"));
+            if !center.is_null() {
+                request(
+                    center,
+                    runtime.sel(c"requestAuthorizationWithOptions:completionHandler:"),
+                    UN_AUTHORIZATION_ALERT,
+                    block,
+                );
+            }
+            center
+        };
+        let allowed = !center.is_null() && wait(&AUTHORIZED, AUTHORIZATION_WAIT) == 1;
+        Self { center, allowed }
+    }
+
+    fn post(&self, runtime: &Runtime, text: &str) {
+        eprintln!("hc: {text}");
+        if !self.allowed {
+            return;
+        }
+        let Ok(block) = GlobalBlock::leak(delivered as DeliveredFn) else {
+            return;
+        };
+        DELIVERED.store(-1, Ordering::SeqCst);
+        // SAFETY: setTitle:, requestWithIdentifier:content:trigger: and
+        // addNotificationRequest:withCompletionHandler: have these signatures;
+        // a nil trigger delivers at once; the block is global and leaked.
+        unsafe {
+            let set: unsafe extern "C" fn(Id, Sel, Id) = runtime.send();
+            let make: unsafe extern "C" fn(Id, Sel, Id, Id, Id) -> Id = runtime.send();
+            let add: unsafe extern "C" fn(Id, Sel, Id, *mut GlobalBlock<DeliveredFn>) = runtime.send();
+            let content = runtime.new_object(c"UNMutableNotificationContent");
+            let class = runtime.class(c"UNNotificationRequest");
+            if content.is_null() || class.is_null() {
+                return;
+            }
+            set(content, runtime.sel(c"setTitle:"), runtime.string(text));
+            let request = make(
+                class,
+                runtime.sel(c"requestWithIdentifier:content:trigger:"),
+                runtime.string(&format!("{IDENTIFIER}.open")),
+                content,
+                std::ptr::null_mut(),
+            );
+            if request.is_null() {
+                return;
+            }
+            add(self.center, runtime.sel(c"addNotificationRequest:withCompletionHandler:"), request, block);
+        }
+        wait(&DELIVERED, DELIVERY_WAIT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn only_a_launch_services_open_of_this_bundle_counts() {
+        let service = format!("application.{IDENTIFIER}.123.456");
+        assert!(opened_by_launch_services(&[], 1, Some(&service), None));
+        assert!(opened_by_launch_services(&[], 1, None, Some(IDENTIFIER)));
+        assert!(opened_by_launch_services(&args(&["-psn_0_12345"]), 1, Some(&service), None));
+        // A terminal `hc` (shell parent), the core's own launchd jobs (arguments),
+        // another app's open and a bare launchd job do not.
+        assert!(!opened_by_launch_services(&[], 4242, Some(&service), Some(IDENTIFIER)));
+        assert!(!opened_by_launch_services(&args(&["--hc-launchd"]), 1, Some(&service), None));
+        assert!(!opened_by_launch_services(&args(&["server", "start"]), 1, None, Some(IDENTIFIER)));
+        assert!(!opened_by_launch_services(&[], 1, Some("application.com.other.app.1.2"), None));
+        assert!(!opened_by_launch_services(&[], 1, Some(&format!("{IDENTIFIER}.login")), None));
+        assert!(!opened_by_launch_services(&[], 1, None, None));
+    }
+
+    #[test]
+    fn every_message_names_the_version() {
+        let running = message(&Found::Running { version: THIS_VERSION.into(), terminals: 51 });
+        assert_eq!(running, format!("{NAME} {THIS_VERSION} is running · 51 terminals"));
+        assert_eq!(
+            message(&Found::Running { version: THIS_VERSION.into(), terminals: 1 }),
+            format!("{NAME} {THIS_VERSION} is running · 1 terminal")
+        );
+        assert_eq!(
+            message(&Found::Running { version: "0.1.21".into(), terminals: 3 }),
+            format!("{NAME} 0.1.21 is running · 3 terminals (this app: {THIS_VERSION})")
+        );
+        assert_eq!(message(&Found::Starting), format!("{NAME} {THIS_VERSION} is starting…"));
+        assert!(
+            message(&Found::Failed("no shell".into())).starts_with(&format!("{NAME} {THIS_VERSION} could not start"))
+        );
+    }
+}
