@@ -13,7 +13,8 @@ use std::io::{self, Read};
 use std::os::unix::ffi::OsStrExt;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{ChildStderr, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
@@ -25,6 +26,15 @@ use crate::rpc::RpcError;
 const SENTINEL: &str = "--hc-login";
 const PLIST: &str = concat!(env!("HC_MACOS_IDENTIFIER"), ".login.plist");
 const START_TIMEOUT: Duration = Duration::from_secs(60);
+/// After a failed start, how long to wait for its last words: a background
+/// process the profile left behind may keep stderr open.
+const STDERR_GRACE: Duration = Duration::from_secs(2);
+const STDERR_KEEP: usize = 4096;
+/// Where the start script finds the executable. It names the variable instead
+/// of a shell positional, so csh, tcsh and fish read it the same way as sh,
+/// and `env -u` keeps it out of the core's environment.
+const EXE_VAR: &str = "HC_LOGIN_EXE";
+const START_SCRIPT: &str = r#"exec /usr/bin/env -u HC_LOGIN_EXE "$HC_LOGIN_EXE" server start --json"#;
 /// What LaunchServices sets for an app it opens. A core started from such a
 /// launch must not hand them to its terminals: an `hc` typed there would
 /// otherwise look like another Finder open.
@@ -69,9 +79,13 @@ fn login_shell() -> PathBuf {
 
 /// The command that starts (or finds) the core from a login shell: the shell
 /// reads the login profile, so the core keeps that environment for terminals.
+/// A `-` before the shell's name in argv[0] is how login(1) asks for a login
+/// shell, and every common shell honours it; `-l` is not portable (tcsh
+/// refuses it next to `-c`).
 pub(super) fn login_start_command(shell: &Path, exe: &Path) -> Command {
+    let name = shell.file_name().map_or_else(|| "sh".into(), |n| n.to_string_lossy());
     let mut cmd = Command::new(shell);
-    cmd.arg("-l").arg("-c").arg(r#"exec "$0" server start --json"#).arg(exe);
+    cmd.arg0(format!("-{name}")).arg("-c").arg(START_SCRIPT).env(EXE_VAR, exe);
     for var in LAUNCH_SERVICES_VARS {
         cmd.env_remove(var);
     }
@@ -81,9 +95,15 @@ pub(super) fn login_start_command(shell: &Path, exe: &Path) -> Command {
 
 /// `hc server start` through the login shell, bounded in time.
 pub(super) fn start_core_from_login_shell(exe: &Path) -> io::Result<()> {
-    let mut child = login_start_command(&login_shell(), exe).spawn()?;
-    let mut stderr = child.stderr.take();
-    let deadline = Instant::now() + START_TIMEOUT;
+    run_bounded(login_start_command(&login_shell(), exe), START_TIMEOUT)
+}
+
+/// Runs the start command and fails if it fails or outlasts `limit`. Stderr
+/// is drained on its own thread so a chatty profile never fills the pipe.
+fn run_bounded(mut cmd: Command, limit: Duration) -> io::Result<()> {
+    let mut child = cmd.spawn()?;
+    let tail = child.stderr.take().map(drain_tail);
+    let deadline = Instant::now() + limit;
     let status = loop {
         if let Some(status) = child.try_wait()? {
             break status;
@@ -91,19 +111,57 @@ pub(super) fn start_core_from_login_shell(exe: &Path) -> io::Result<()> {
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            return Err(io::Error::new(io::ErrorKind::TimedOut, "the core did not start within 60 s"));
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("the core did not start within {} s", limit.as_secs()),
+            ));
         }
         std::thread::sleep(Duration::from_millis(50));
     };
     if status.success() {
         return Ok(());
     }
-    let mut text = String::new();
-    if let Some(stderr) = stderr.as_mut() {
-        let _ = stderr.take(4096).read_to_string(&mut text);
-    }
+    let text = tail.map(|tail| tail.text(STDERR_GRACE)).unwrap_or_default();
     let last = text.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("no message");
     Err(io::Error::other(format!("hc server start failed: {}", last.trim())))
+}
+
+/// The last bytes of a child's stderr, read to its end on its own thread.
+struct Tail {
+    bytes: Arc<Mutex<Vec<u8>>>,
+    closed: mpsc::Receiver<()>,
+}
+
+impl Tail {
+    /// What was read, once stderr closes or `grace` passes, whichever is first.
+    fn text(&self, grace: Duration) -> String {
+        let _ = self.closed.recv_timeout(grace);
+        let bytes = self.bytes.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let start = bytes.len().saturating_sub(STDERR_KEEP);
+        String::from_utf8_lossy(&bytes[start..]).into_owned()
+    }
+}
+
+fn drain_tail(mut stderr: ChildStderr) -> Tail {
+    let bytes = Arc::new(Mutex::new(Vec::new()));
+    let (closed_sender, closed) = mpsc::channel();
+    let shared = Arc::clone(&bytes);
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n) = stderr.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let mut tail = shared.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            tail.extend_from_slice(&buf[..n]);
+            if tail.len() > 2 * STDERR_KEEP {
+                let excess = tail.len() - STDERR_KEEP;
+                tail.drain(..excess);
+            }
+        }
+        let _ = closed_sender.send(());
+    });
+    Tail { bytes, closed }
 }
 
 /// `SMAppService.status`, as `hc server login-item status` names it.
@@ -178,31 +236,70 @@ fn reexec_from_bundle() -> Result<(), RpcError> {
 mod tests {
     use super::*;
 
+    /// A scratch dir holding a fake core that records its arguments and
+    /// whether the exe variable reached it. The path has a space on purpose.
+    fn fake_core(script: &str) -> (PathBuf, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("hc-login {}", crate::platform::random_hex()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = dir.join("fake core");
+        std::fs::write(&exe, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        (dir, exe)
+    }
+
+    /// The start command for `shell`, kept away from the account's own profile.
+    fn isolated(shell: &Path, exe: &Path, home: &Path) -> Command {
+        let mut cmd = login_start_command(shell, exe);
+        cmd.env("HOME", home).env_remove("ZDOTDIR");
+        cmd
+    }
+
     #[test]
     fn the_login_start_runs_server_start_in_a_login_shell_without_launch_services_vars() {
         let cmd = login_start_command(Path::new("/bin/zsh"), Path::new("/x/Herdr Core.app/Contents/MacOS/herdr-core"));
-        let args: Vec<_> = cmd.get_args().collect();
         assert_eq!(cmd.get_program(), "/bin/zsh");
-        assert_eq!(
-            args,
-            ["-l", "-c", r#"exec "$0" server start --json"#, "/x/Herdr Core.app/Contents/MacOS/herdr-core"]
-        );
-        let removed: Vec<_> = cmd.get_envs().filter(|(_, v)| v.is_none()).map(|(k, _)| k).collect();
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), ["-c", START_SCRIPT]);
+        let envs: Vec<_> = cmd.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new(EXE_VAR), Some(OsStr::new("/x/Herdr Core.app/Contents/MacOS/herdr-core")))));
         for var in LAUNCH_SERVICES_VARS {
-            assert!(removed.contains(&OsStr::new(var)), "{var} is removed");
+            assert!(envs.contains(&(OsStr::new(var), None)), "{var} is removed");
         }
     }
 
     #[test]
-    fn the_login_shell_command_passes_a_path_with_spaces_as_one_word() {
-        let dir = std::env::temp_dir().join(format!("hc-login {}", crate::platform::random_hex()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("fake core");
-        std::fs::write(&exe, "#!/bin/sh\nprintf '%s|' \"$@\" > \"$(dirname \"$0\")/args\"\n").unwrap();
-        std::fs::set_permissions(&exe, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-        let status = login_start_command(Path::new("/bin/sh"), &exe).status().unwrap();
-        assert!(status.success());
-        assert_eq!(std::fs::read_to_string(dir.join("args")).unwrap(), "server|start|--json|");
+    fn every_installed_login_shell_starts_the_core_with_a_spaced_path() {
+        let (dir, exe) = fake_core(r#"printf '%s|' "$@" "${HC_LOGIN_EXE-unset}" > "$(dirname "$0")/args""#);
+        let shells = ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/ksh", "/bin/dash", "/bin/csh", "/bin/tcsh"];
+        let fish = ["/opt/homebrew/bin/fish", "/usr/local/bin/fish"];
+        for shell in shells.iter().chain(&fish).map(Path::new).filter(|s| s.exists()) {
+            let _ = std::fs::remove_file(dir.join("args"));
+            let output = isolated(shell, &exe, &dir).output().unwrap();
+            assert!(output.status.success(), "{}: {}", shell.display(), String::from_utf8_lossy(&output.stderr));
+            let args = std::fs::read_to_string(dir.join("args")).unwrap();
+            assert_eq!(args, "server|start|--json|unset|", "{}", shell.display());
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_chatty_failed_start_reports_its_last_line_without_hanging() {
+        // 256 KiB of stderr would fill an undrained pipe; the background
+        // sleep keeps stderr open after the failure.
+        let (dir, exe) = fake_core(
+            "head -c 262144 /dev/zero | tr '\\0' x >&2; echo >&2; sleep 30 & echo 'no socket dir' >&2; exit 3",
+        );
+        let started = Instant::now();
+        let error = run_bounded(isolated(Path::new("/bin/sh"), &exe, &dir), START_TIMEOUT).unwrap_err();
+        assert!(started.elapsed() < START_TIMEOUT / 2, "took {:?}", started.elapsed());
+        assert_eq!(error.to_string(), "hc server start failed: no socket dir");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_start_that_outlasts_its_limit_is_killed() {
+        let (dir, exe) = fake_core("exec sleep 30");
+        let error = run_bounded(isolated(Path::new("/bin/sh"), &exe, &dir), Duration::from_millis(300)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
