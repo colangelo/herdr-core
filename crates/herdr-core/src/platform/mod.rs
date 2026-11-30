@@ -29,6 +29,11 @@ mod macos_bundle;
 #[cfg(target_os = "macos")]
 mod macos_launchd;
 #[cfg(target_os = "macos")]
+mod macos_login;
+#[cfg(target_os = "macos")]
+mod macos_objc;
+
+#[cfg(target_os = "macos")]
 mod macos_responsibility;
 #[cfg(target_os = "macos")]
 mod macos_session;
@@ -63,6 +68,7 @@ pub fn foreground_tracks_jobs() -> bool {
 pub fn daemon_startup() -> bool {
     #[cfg(target_os = "macos")]
     {
+        macos_login::startup();
         macos_bundle::installer_startup();
         macos_responsibility::holder_startup();
         macos_launchd::startup()
@@ -70,6 +76,27 @@ pub fn daemon_startup() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+/// What `hc server login-item` can do (fork issue 478).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginItem {
+    On,
+    Off,
+    Status,
+}
+
+/// Starts the core at login as a named Login Item (macOS SMAppService).
+pub fn login_item(action: LoginItem) -> Result<serde_json::Value, crate::rpc::RpcError> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_login::login_item(action)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = action;
+        Err(crate::rpc::RpcError::new("unsupported", "login items are a macOS feature", ""))
     }
 }
 

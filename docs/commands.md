@@ -43,7 +43,7 @@ No terminal
 More
   templates                   list templates
   events                      follow changes live
-  server start|stop|status|restart
+  server start|stop|status|restart|login-item
                               stop parks kept terminals; next core start gives them shells
   update [--version X|--from <file>]   latest release, at least X, or a build
   machine add|ls|login|update|rename|rm   other machines, over ssh or a command
@@ -550,11 +550,66 @@ Start, stop or inspect the core
 Usage: hc server [OPTIONS] <COMMAND>
 
 Commands:
-  start    
-  stop     
-  status   
-  restart  Restart the core (e.g. after an update); programs keep running
-  help     Print this message or the help of the given subcommand(s)
+  start       
+  stop        
+  status      
+  restart     Restart the core (e.g. after an update); programs keep running
+  login-item  Start the core at login, as Herdr Max Core in Login Items (macOS)
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item
+
+```text
+Start the core at login, as Herdr Max Core in Login Items (macOS)
+
+Usage: hc server login-item [OPTIONS] <COMMAND>
+
+Commands:
+  on      Start the core at every login (it finds a running core and leaves it)
+  off     Stop starting the core at login
+  status  Whether the core starts at login
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item off
+
+```text
+Stop starting the core at login
+
+Usage: hc server login-item off [OPTIONS]
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item on
+
+```text
+Start the core at every login (it finds a running core and leaves it)
+
+Usage: hc server login-item on [OPTIONS]
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item status
+
+```text
+Whether the core starts at login
+
+Usage: hc server login-item status [OPTIONS]
 
 Options:
       --json  JSON output even in a terminal

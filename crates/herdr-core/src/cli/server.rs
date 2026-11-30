@@ -13,6 +13,32 @@ pub(super) enum ServerCmd {
         #[arg(long)]
         fresh: bool,
     },
+    /// Start the core at login, as Herdr Max Core in Login Items (macOS)
+    #[command(name = "login-item")]
+    LoginItem {
+        #[command(subcommand)]
+        action: LoginItemCmd,
+    },
+}
+
+#[derive(clap::Subcommand, Clone, Copy)]
+pub(super) enum LoginItemCmd {
+    /// Start the core at every login (it finds a running core and leaves it)
+    On,
+    /// Stop starting the core at login
+    Off,
+    /// Whether the core starts at login
+    Status,
+}
+
+impl From<LoginItemCmd> for crate::platform::LoginItem {
+    fn from(action: LoginItemCmd) -> Self {
+        match action {
+            LoginItemCmd::On => Self::On,
+            LoginItemCmd::Off => Self::Off,
+            LoginItemCmd::Status => Self::Status,
+        }
+    }
 }
 
 pub(super) fn restart(paths: &Paths, fresh: bool) -> Result<(), RpcError> {

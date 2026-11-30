@@ -698,3 +698,31 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
     odd.bin = odd.root.join(".local/bin/herdr-core");
     drop(r);
 }
+
+/// Fork issue 478: `hc server login-item on` registers this agent, which runs
+/// `--hc-login` once at a graphical login and is never kept alive.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_bundle_carries_a_one_shot_login_item_agent() {
+    let dir = std::env::temp_dir().join(format!("hc-login-plist-{}", std::process::id()));
+    let app = dir.join("Herdr Core.app");
+    let out = Command::new("sh").arg(format!("{ROOT}/../../scripts/mac-bundle")).arg(BIN).arg(&app).output().unwrap();
+    assert!(out.status.success(), "mac-bundle: {out:?}");
+    let identifier = env!("HC_MACOS_IDENTIFIER");
+    let plist = app.join(format!("Contents/Library/LaunchAgents/{identifier}.login.plist"));
+    let lint = Command::new("plutil").arg("-lint").arg(&plist).output().unwrap();
+    assert!(lint.status.success(), "{lint:?}");
+    let key = |path: &str| {
+        let out = Command::new("plutil").args(["-extract", path, "raw", "-o", "-"]).arg(&plist).output().unwrap();
+        assert!(out.status.success(), "{path}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(key("Label"), format!("{identifier}.login"));
+    assert_eq!(key("BundleProgram"), "Contents/MacOS/herdr-core");
+    assert_eq!(key("ProgramArguments.1"), "--hc-login");
+    assert_eq!(key("RunAtLoad"), "true");
+    assert_eq!(key("KeepAlive"), "false");
+    assert_eq!(key("LimitLoadToSessionType"), "Aqua");
+    assert_eq!(key("AssociatedBundleIdentifiers.0"), identifier);
+    std::fs::remove_dir_all(dir).unwrap();
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The login item `hc server login-item on` registers with SMAppService: at
+     a graphical login it runs `herdr-core --hc-login` once, which starts the
+     core the way `hc server start` does (or finds it running) and exits. -->
+<plist version="1.0"><dict>
+    <key>Label</key><string>@IDENTIFIER@.login</string>
+    <key>BundleProgram</key><string>Contents/MacOS/herdr-core</string>
+    <key>ProgramArguments</key><array><string>herdr-core</string><string>--hc-login</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><false/>
+    <key>LimitLoadToSessionType</key><string>Aqua</string>
+    <key>ProcessType</key><string>Background</string>
+    <key>AssociatedBundleIdentifiers</key><array><string>@IDENTIFIER@</string></array>
+</dict></plist>
