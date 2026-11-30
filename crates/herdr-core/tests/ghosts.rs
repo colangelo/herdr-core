@@ -350,8 +350,17 @@ fn a_run_while_stopping_is_refused() {
         cmd.args(["server", "stop"]);
         std::thread::spawn(move || cmd.output().unwrap())
     };
-    std::thread::sleep(Duration::from_millis(300));
-    let (_, err) = s.err(&["run", "--bg", "sleep", "300"]);
+    // How soon the stop takes hold depends on the machine's load: a run may
+    // still start before it does; the first one after it is refused.
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let err: serde_json::Value = loop {
+        let out = s.hc(&["run", "--bg", "sleep", "300"]);
+        if !out.status.success() {
+            break serde_json::from_slice(&out.stderr).unwrap();
+        }
+        assert!(std::time::Instant::now() < deadline, "no run was refused while the core was stopping");
+        std::thread::sleep(Duration::from_millis(50));
+    };
     assert_eq!(err["error"]["kind"], "unavailable", "{err}");
     assert!(stop.join().unwrap().status.success());
 }
