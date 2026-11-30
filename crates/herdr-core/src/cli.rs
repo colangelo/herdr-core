@@ -602,6 +602,11 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             Out { json: r, human }
         }
         Cmd::Server { action: ServerCmd::Stop } => stop(&paths)?,
+        Cmd::Server { action: ServerCmd::LoginItem { action } } => {
+            let mut json = crate::platform::login_item(action.into())?;
+            let human = json.as_object_mut().and_then(|m| m.remove("human"));
+            Out { human: human.and_then(|h| h.as_str().map(str::to_string)).unwrap_or_default(), json }
+        }
         Cmd::Update { from: None, version, force } => {
             let this = format!("hc {}", env!("CARGO_PKG_VERSION"));
             if let Some(v) = &version
