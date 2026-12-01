@@ -5,6 +5,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
+/// The launcher Finder and Spotlight open (fork issue 478), inside the core
+/// bundle and copied to ~/Applications by install.
+pub const LAUNCHER: &str = concat!(env!("HC_MACOS_NAME"), ".app");
+pub const LAUNCHER_ID: &str = concat!(env!("HC_MACOS_IDENTIFIER"), ".open");
 /// Identifier and team come from distribution/macos-identity (build.rs).
 const IDENTIFIER: &str = env!("HC_MACOS_IDENTIFIER");
 const TEAM: &str = env!("HC_MACOS_TEAM");
@@ -205,11 +209,7 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     }
     let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is unset"))?;
     let home = PathBuf::from(home);
-    let base = if let Some(root) = bundle(dest) {
-        base_directory(root).to_path_buf()
-    } else {
-        home.join(".local/share/herdr-core")
-    };
+    let base = if let Some(root) = bundle(dest) { base_directory(root).to_path_buf() } else { default_base(&home) };
     std::fs::create_dir_all(&base)?;
     let base = base.canonicalize()?;
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(base.join("install.lock"))?;
@@ -317,8 +317,57 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     // it, the first Local Network prompt names `herdr-core` with Apple's generic text.
     if result.is_ok() {
         let _ = Command::new(LSREGISTER).arg("-f").arg(&active).output();
+        match place_launcher(&active, &home.join("Applications")) {
+            Ok(Some(launcher)) => {
+                let _ = Command::new(LSREGISTER).arg("-f").arg(&launcher).output();
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("hc: the {LAUNCHER} launcher was not installed: {error}"),
+        }
     }
     result
+}
+
+fn default_base(home: &Path) -> PathBuf {
+    home.join(".local/share/herdr-core")
+}
+
+/// The installed core's executable, which the launcher starts.
+pub fn installed_core_executable() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let exe = default_base(&home).join("active/Herdr Core.app").join(EXECUTABLE);
+    exe.is_file().then_some(exe)
+}
+
+/// Copies the bundle's launcher into `apps`, replacing an older copy in one
+/// swap. `None` when the bundle carries no launcher (older builds).
+fn place_launcher(active: &Path, apps: &Path) -> io::Result<Option<PathBuf>> {
+    let source = active.join("Contents/Helpers").join(LAUNCHER);
+    if !source.is_dir() {
+        return Ok(None);
+    }
+    let dest = apps.join(LAUNCHER);
+    if dest.exists() && !is_launcher(&dest) {
+        return Err(io::Error::other(format!("{} is another app; leaving it alone", dest.display())));
+    }
+    std::fs::create_dir_all(apps)?;
+    let staged = apps.join(format!(".{LAUNCHER}.{}", super::random_hex()));
+    // ditto keeps the signature, extended attributes and modes intact.
+    let copied = Command::new("/usr/bin/ditto").arg(&source).arg(&staged).status()?;
+    if !copied.success() {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(io::Error::other(format!("ditto exited with {copied}")));
+    }
+    let swapped = activate(&staged, &dest);
+    // After a swap the staging path holds the previous launcher.
+    let _ = std::fs::remove_dir_all(&staged);
+    swapped?;
+    Ok(Some(dest))
+}
+
+fn is_launcher(app: &Path) -> bool {
+    std::fs::read_to_string(app.join("Contents/Info.plist"))
+        .is_ok_and(|plist| plist.contains(&format!("<string>{LAUNCHER_ID}</string>")))
 }
 
 pub fn core_executable(exe: &Path) -> PathBuf {
@@ -391,6 +440,43 @@ mod tests {
         legacy_notice_once(&state, &mut out);
         assert_eq!(out, b"hc: run hc update to finish installing Herdr Core\n");
         assert!(state.join("bundle-upgrade-notice").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn fake_bundle(root: &Path, marker: &str) -> PathBuf {
+        let active = root.join(marker).join("Herdr Core.app");
+        let launcher = active.join("Contents/Helpers").join(LAUNCHER);
+        std::fs::create_dir_all(launcher.join("Contents/MacOS")).unwrap();
+        std::fs::write(launcher.join("Contents/Info.plist"), format!("<string>{LAUNCHER_ID}</string>")).unwrap();
+        std::fs::write(launcher.join("Contents/MacOS/herdr-core"), marker).unwrap();
+        active
+    }
+
+    #[test]
+    fn install_places_the_launcher_and_replaces_an_older_one() {
+        let root = std::env::temp_dir().join(format!("hc-launcher-{}", super::super::random_hex()));
+        let apps = root.join("Applications");
+        let dest = place_launcher(&fake_bundle(&root, "one"), &apps).unwrap().unwrap();
+        assert_eq!(dest, apps.join(LAUNCHER));
+        assert_eq!(place_launcher(&fake_bundle(&root, "two"), &apps).unwrap(), Some(dest.clone()));
+        assert_eq!(std::fs::read_to_string(dest.join("Contents/MacOS/herdr-core")).unwrap(), "two");
+        let names: Vec<_> = std::fs::read_dir(&apps).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [std::ffi::OsString::from(LAUNCHER)], "no staging copy is left");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn install_leaves_a_foreign_app_and_bundles_without_a_launcher_alone() {
+        let root = std::env::temp_dir().join(format!("hc-launcher-{}", super::super::random_hex()));
+        let apps = root.join("Applications");
+        let bare = root.join("bare/Herdr Core.app");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(place_launcher(&bare, &apps).unwrap(), None);
+        let foreign = apps.join(LAUNCHER).join("Contents");
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join("Info.plist"), "<string>com.example.other</string>").unwrap();
+        assert!(place_launcher(&fake_bundle(&root, "one"), &apps).is_err());
+        assert_eq!(std::fs::read_to_string(foreign.join("Info.plist")).unwrap(), "<string>com.example.other</string>");
         std::fs::remove_dir_all(root).unwrap();
     }
 
