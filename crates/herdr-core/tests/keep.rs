@@ -343,7 +343,19 @@ fn late_initial_spawn_failure_is_handled_after_timeout_even_after_keep_off() {
     for keep in [false, true] {
         let mut s = Session::new();
         s.env.push(("HC_SPAWN_MS".into(), "50".into()));
-        run(&s, &["sleep", "100"]);
+        // The 50 ms limit is for the paused holder below. A cold first spawn
+        // on a loaded machine can miss it too, so the setup run retries; each
+        // miss still takes an address, and the run under test takes the next.
+        let first = (0..20)
+            .find_map(|_| {
+                let out = s.hc(&["--json", "run", "--bg", "sleep", "100"]);
+                out.status.success().then(|| serde_json::from_slice::<serde_json::Value>(&out.stdout).unwrap())
+            })
+            .expect("a setup run within 20 tries")["address"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        let target = format!("t{}", first.trim_start_matches('t').parse::<u64>().unwrap() + 1);
         let holder = s.json(&["server", "status"])["holder"]["pid"].as_i64().unwrap() as i32;
         unsafe {
             libc::kill(holder, libc::SIGSTOP);
@@ -351,14 +363,14 @@ fn late_initial_spawn_failure_is_handled_after_timeout_even_after_keep_off() {
         let paused = PausedHolder(holder);
         s.err(&["run", "--bg", "--keep", "nonexistent-keep-program"]);
         if !keep {
-            s.json(&["keep", "t2", "--off"]);
+            s.json(&["keep", &target, "--off"]);
         }
         drop(paused);
         wait_until("late failed spawn reconciled", || {
-            let r = get(&s, "t2");
+            let r = get(&s, &target);
             if keep { r["pid"].is_number() } else { r["state"] == "finished" }
         });
-        assert_eq!(get(&s, "t2")["keep"], keep);
+        assert_eq!(get(&s, &target)["keep"], keep);
     }
 }
 
