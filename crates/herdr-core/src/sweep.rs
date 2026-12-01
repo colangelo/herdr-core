@@ -73,7 +73,7 @@ pub fn members(_: &[String]) -> Vec<i32> {
 #[cfg(unix)]
 pub fn sweep(tokens: &[String]) {
     for (signal, wait) in [(libc::SIGHUP, 500), (libc::SIGTERM, 500), (libc::SIGKILL, 2000)] {
-        let pids = members(tokens);
+        let pids = members_twice(tokens);
         if pids.is_empty() {
             return;
         }
@@ -83,11 +83,24 @@ pub fn sweep(tokens: &[String]) {
         let deadline = Instant::now() + Duration::from_millis(wait);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
-            if members(tokens).is_empty() {
+            if members_twice(tokens).is_empty() {
                 return;
             }
         }
     }
+}
+
+/// `members`, looking a second time before calling the set empty: a process
+/// in the middle of exec (Homebrew's python3 re-executes itself as
+/// Python.app) shows no environment for a moment and would escape.
+#[cfg(unix)]
+fn members_twice(tokens: &[String]) -> Vec<i32> {
+    let found = members(tokens);
+    if !found.is_empty() {
+        return found;
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    members(tokens)
 }
 
 /// Live processes (zombies, us and hc's own processes excluded) whose
