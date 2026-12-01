@@ -27,6 +27,11 @@ const DELIVERY_WAIT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const UN_AUTHORIZATION_ALERT: usize = 1 << 2;
 const OPEN_LOG_LIMIT: u64 = 64 * 1024;
+/// `NSModalPanelWindowLevel`.
+const MODAL_PANEL_LEVEL: isize = 8;
+/// `UNNotificationSettingEnabled`, and `UNAlertStyleNone`.
+const UN_SETTING_ENABLED: isize = 2;
+const UN_ALERT_STYLE_NONE: isize = 0;
 
 /// Whether LaunchServices opened this process as the app: no arguments
 /// (or only an old `-psn_` one), launchd as the parent, and LaunchServices'
@@ -53,9 +58,15 @@ pub(super) fn opened_by_launch_services(
 /// What the open found, for its one notification.
 #[derive(Debug, PartialEq)]
 pub(super) enum Found {
-    Running { version: String, terminals: u64 },
+    Running {
+        version: String,
+        terminals: u64,
+    },
     NotAnswering(String),
     Starting,
+    /// The start succeeded but the launcher cannot see the core: the login
+    /// shell may point it at another endpoint (`HC_SOCKET`, `XDG_*`).
+    Started,
     Failed(String),
 }
 
@@ -69,6 +80,7 @@ pub(super) fn message(found: &Found) -> String {
         }
         Found::NotAnswering(why) => format!("{NAME} is not answering (this app: {THIS_VERSION}): {why}"),
         Found::Starting => format!("{NAME} {THIS_VERSION} is starting…"),
+        Found::Started => format!("{NAME} {THIS_VERSION} started"),
         Found::Failed(why) => format!("{NAME} {THIS_VERSION} could not start: {why}"),
     }
 }
@@ -103,7 +115,7 @@ fn open() {
     let found = running().unwrap_or_else(|| {
         notifier.progress(&runtime, &message(&Found::Starting));
         match core_to_start().and_then(|exe| super::macos_login::start_core_from_login_shell(&exe)) {
-            Ok(()) => running().unwrap_or_else(|| Found::NotAnswering("no core listens after the start".into())),
+            Ok(()) => running().unwrap_or(Found::Started),
             Err(error) => Found::Failed(error.to_string()),
         }
     });
@@ -172,7 +184,9 @@ fn check_in(runtime: &Runtime) {
 }
 
 /// Shows `text` in an alert with an OK button and waits for it. The open
-/// is ac's own click, so the alert comes to the front.
+/// is ac's own click, so the app activates; the alert also sits at the
+/// modal panel level, so it shows above other apps even if activation is
+/// refused after a slow start.
 fn alert(runtime: &Runtime, text: &str) {
     let alert = runtime.new_object(c"NSAlert");
     let class = runtime.class(c"NSApplication");
@@ -180,8 +194,9 @@ fn alert(runtime: &Runtime, text: &str) {
         return;
     }
     // SAFETY: sharedApplication, respondsToSelector:, activate,
-    // activateIgnoringOtherApps:, setMessageText:, addButtonWithTitle: and
-    // runModal have these signatures; this runs on the main thread.
+    // activateIgnoringOtherApps:, setMessageText:, addButtonWithTitle:,
+    // window, setLevel: and runModal have these signatures; this runs on the
+    // main thread.
     unsafe {
         let object: unsafe extern "C" fn(Id, Sel) -> Id = runtime.send();
         let responds: unsafe extern "C" fn(Id, Sel, Sel) -> i8 = runtime.send();
@@ -190,6 +205,7 @@ fn alert(runtime: &Runtime, text: &str) {
         let set: unsafe extern "C" fn(Id, Sel, Id) = runtime.send();
         let button: unsafe extern "C" fn(Id, Sel, Id) -> Id = runtime.send();
         let modal: unsafe extern "C" fn(Id, Sel) -> isize = runtime.send();
+        let level: unsafe extern "C" fn(Id, Sel, isize) = runtime.send();
         let app = object(class, runtime.sel(c"sharedApplication"));
         if !app.is_null() {
             let activate = runtime.sel(c"activate");
@@ -201,6 +217,10 @@ fn alert(runtime: &Runtime, text: &str) {
         }
         set(alert, runtime.sel(c"setMessageText:"), runtime.string(text));
         button(alert, runtime.sel(c"addButtonWithTitle:"), runtime.string("OK"));
+        let window = object(alert, runtime.sel(c"window"));
+        if !window.is_null() {
+            level(window, runtime.sel(c"setLevel:"), MODAL_PANEL_LEVEL);
+        }
         modal(alert, runtime.sel(c"runModal"));
     }
 }
@@ -218,19 +238,55 @@ fn log(text: &str) {
     }
     let path = paths.state.join("open.log");
     let full = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > OPEN_LOG_LIMIT);
-    let file = std::fs::OpenOptions::new().create(true).append(!full).write(true).truncate(full).open(&path);
+    let file = std::os::unix::fs::OpenOptionsExt::mode(
+        std::fs::OpenOptions::new().create(true).append(!full).write(true).truncate(full),
+        0o600,
+    )
+    .open(&path);
+    // An older file may predate the mode: what the shell printed is private.
+    let _ = std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o600));
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if let Ok(mut file) = file {
         let _ = std::io::Write::write_all(&mut file, format!("{secs} {text}\n").as_bytes());
     }
 }
 
-/// -1 while waiting; then 1 granted or delivered, 0 denied or failed.
-static AUTHORIZED: AtomicI8 = AtomicI8::new(-1);
-static DELIVERED: AtomicI8 = AtomicI8::new(-1);
-/// The `NSError` a completion handler got, as "domain code: description".
-static AUTHORIZATION_ERROR: Mutex<Option<String>> = Mutex::new(None);
-static DELIVERY_ERROR: Mutex<Option<String>> = Mutex::new(None);
+/// One completion handler's answer: -1 while waiting, then 1 (granted,
+/// visible or delivered) or 0, and its `NSError` as "domain code:
+/// description". Each request has its own, so a late answer to one is never
+/// read as the answer to another.
+struct Reply {
+    state: AtomicI8,
+    error: Mutex<Option<String>>,
+}
+
+impl Reply {
+    const fn new() -> Self {
+        Self { state: AtomicI8::new(-1), error: Mutex::new(None) }
+    }
+
+    /// Records the answer, and logs its error at once: it may arrive after
+    /// the waiter gave up.
+    fn answer(&self, what: &str, ok: bool, error: Id) {
+        let error = error_text(error);
+        if let Some(error) = &error {
+            log(&format!("{what}: {error}"));
+        }
+        if let Ok(mut slot) = self.error.lock() {
+            *slot = error;
+        }
+        self.state.store(i8::from(ok), Ordering::SeqCst);
+    }
+
+    fn error(&self) -> Option<String> {
+        self.error.lock().ok().and_then(|slot| slot.clone())
+    }
+}
+
+static AUTHORIZED: Reply = Reply::new();
+static VISIBLE: Reply = Reply::new();
+static PROGRESS_DELIVERED: Reply = Reply::new();
+static REPORT_DELIVERED: Reply = Reply::new();
 
 /// An `NSError` as "domain code: description". Runs on the center's queue,
 /// so it loads its own handle to the (already loaded) runtime.
@@ -250,35 +306,44 @@ fn error_text(error: Id) -> Option<String> {
     Some(format!("{domain} {code}: {}", runtime.text(error)))
 }
 
-fn keep(slot: &Mutex<Option<String>>, text: Option<String>) {
-    if let Ok(mut slot) = slot.lock() {
-        *slot = text;
-    }
-}
-
-fn kept(slot: &Mutex<Option<String>>) -> Option<String> {
-    slot.lock().ok().and_then(|slot| slot.clone())
-}
-
 unsafe extern "C" fn authorized(_block: *mut c_void, granted: i8, error: Id) {
-    keep(&AUTHORIZATION_ERROR, error_text(error));
-    AUTHORIZED.store(i8::from(granted != 0), Ordering::SeqCst);
+    AUTHORIZED.answer("notification authorization error", granted != 0, error);
 }
 
-unsafe extern "C" fn delivered(_block: *mut c_void, error: Id) {
-    keep(&DELIVERY_ERROR, error_text(error));
-    DELIVERED.store(i8::from(error.is_null()), Ordering::SeqCst);
+/// Whether an allowed notification would show: alerts on, in a style other
+/// than None. Scheduling succeeds either way.
+unsafe extern "C" fn settings(_block: *mut c_void, settings: Id) {
+    let visible = !settings.is_null()
+        && Runtime::load(&[]).is_ok_and(|runtime| {
+            // SAFETY: alertSetting and alertStyle are UNNotificationSettings'
+            // NSInteger accessors.
+            unsafe {
+                let integer: unsafe extern "C" fn(Id, Sel) -> isize = runtime.send();
+                integer(settings, runtime.sel(c"alertSetting")) == UN_SETTING_ENABLED
+                    && integer(settings, runtime.sel(c"alertStyle")) != UN_ALERT_STYLE_NONE
+            }
+        });
+    VISIBLE.answer("notification settings error", visible, std::ptr::null_mut());
+}
+
+unsafe extern "C" fn progress_delivered(_block: *mut c_void, error: Id) {
+    PROGRESS_DELIVERED.answer("notification failed", error.is_null(), error);
+}
+
+unsafe extern "C" fn report_delivered(_block: *mut c_void, error: Id) {
+    REPORT_DELIVERED.answer("notification failed", error.is_null(), error);
 }
 
 type AuthorizedFn = unsafe extern "C" fn(*mut c_void, i8, Id);
+type SettingsFn = unsafe extern "C" fn(*mut c_void, Id);
 type DeliveredFn = unsafe extern "C" fn(*mut c_void, Id);
 
-fn wait(flag: &AtomicI8, limit: Duration) -> i8 {
+fn wait(reply: &Reply, limit: Duration) -> i8 {
     let deadline = Instant::now() + limit;
-    while flag.load(Ordering::SeqCst) < 0 && Instant::now() < deadline {
+    while reply.state.load(Ordering::SeqCst) < 0 && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
-    flag.load(Ordering::SeqCst)
+    reply.state.load(Ordering::SeqCst)
 }
 
 /// `UNUserNotificationCenter`, once authorization was asked for.
@@ -315,14 +380,33 @@ impl Notifier {
         };
         let answer = if center.is_null() { 0 } else { wait(&AUTHORIZED, AUTHORIZATION_WAIT) };
         if answer != 1 {
-            let why = match (answer, kept(&AUTHORIZATION_ERROR)) {
+            let why = match (answer, AUTHORIZED.error()) {
                 (_, Some(error)) => error,
                 (0, None) => "denied".into(),
                 _ => format!("no answer within {} s", AUTHORIZATION_WAIT.as_secs()),
             };
             log(&format!("notifications not authorized: {why}"));
+            return Self { center, allowed: false };
         }
-        Self { center, allowed: answer == 1 }
+        let visible = Self::visible(runtime, center);
+        if !visible {
+            log("notifications are allowed but would not show (alerts off or style None)");
+        }
+        Self { center, allowed: visible }
+    }
+
+    /// Whether the center's settings let a notification show.
+    fn visible(runtime: &Runtime, center: Id) -> bool {
+        let Ok(block) = GlobalBlock::leak(settings as SettingsFn) else {
+            return false;
+        };
+        // SAFETY: getNotificationSettingsWithCompletionHandler: has this
+        // signature; the block is global and leaked.
+        unsafe {
+            let get: unsafe extern "C" fn(Id, Sel, *mut GlobalBlock<SettingsFn>) = runtime.send();
+            get(center, runtime.sel(c"getNotificationSettingsWithCompletionHandler:"), block);
+        }
+        wait(&VISIBLE, DELIVERY_WAIT) == 1
     }
 
     /// A step on the way (the core is starting): a notification when allowed,
@@ -330,7 +414,7 @@ impl Notifier {
     fn progress(&self, runtime: &Runtime, text: &str) {
         log(text);
         if self.allowed {
-            self.post(runtime, text);
+            self.post(runtime, text, &PROGRESS_DELIVERED, progress_delivered);
         }
     }
 
@@ -338,18 +422,18 @@ impl Notifier {
     /// shown.
     fn report(&self, runtime: &Runtime, text: &str) {
         log(text);
-        if self.allowed && self.post(runtime, text) {
+        if self.allowed && self.post(runtime, text, &REPORT_DELIVERED, report_delivered) {
             return;
         }
         alert(runtime, text);
     }
 
-    /// Whether the notification was delivered.
-    fn post(&self, runtime: &Runtime, text: &str) -> bool {
-        let Ok(block) = GlobalBlock::leak(delivered as DeliveredFn) else {
+    /// Whether the center accepted the notification; `reply` and `handler`
+    /// belong to this one request.
+    fn post(&self, runtime: &Runtime, text: &str, reply: &Reply, handler: DeliveredFn) -> bool {
+        let Ok(block) = GlobalBlock::leak(handler) else {
             return false;
         };
-        DELIVERED.store(-1, Ordering::SeqCst);
         // SAFETY: setTitle:, requestWithIdentifier:content:trigger: and
         // addNotificationRequest:withCompletionHandler: have these signatures;
         // a nil trigger delivers at once; the block is global and leaked.
@@ -375,11 +459,9 @@ impl Notifier {
             }
             add(self.center, runtime.sel(c"addNotificationRequest:withCompletionHandler:"), request, block);
         }
-        let delivered = wait(&DELIVERED, DELIVERY_WAIT) == 1;
-        if !delivered {
-            let why =
-                kept(&DELIVERY_ERROR).unwrap_or_else(|| format!("not delivered within {} s", DELIVERY_WAIT.as_secs()));
-            log(&format!("notification failed: {why}"));
+        let delivered = wait(reply, DELIVERY_WAIT) == 1;
+        if !delivered && reply.error().is_none() {
+            log(&format!("notification not accepted within {} s", DELIVERY_WAIT.as_secs()));
         }
         delivered
     }
@@ -425,6 +507,7 @@ mod tests {
             format!("{NAME} 0.1.21 is running · 3 terminals (this app: {THIS_VERSION})")
         );
         assert_eq!(message(&Found::Starting), format!("{NAME} {THIS_VERSION} is starting…"));
+        assert_eq!(message(&Found::Started), format!("{NAME} {THIS_VERSION} started"));
         assert!(message(&Found::NotAnswering("timed out".into())).contains(&format!("(this app: {THIS_VERSION})")));
         assert!(
             message(&Found::Failed("no shell".into())).starts_with(&format!("{NAME} {THIS_VERSION} could not start"))
