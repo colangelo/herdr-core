@@ -80,7 +80,7 @@ pub(super) fn message(found: &Found) -> String {
         }
         Found::NotAnswering(why) => format!("{NAME} is not answering (this app: {THIS_VERSION}): {why}"),
         Found::Starting => format!("{NAME} {THIS_VERSION} is starting…"),
-        Found::Started => format!("{NAME} {THIS_VERSION} started"),
+        Found::Started => format!("{NAME} started (this app: {THIS_VERSION})"),
         Found::Failed(why) => format!("{NAME} {THIS_VERSION} could not start: {why}"),
     }
 }
@@ -507,7 +507,7 @@ mod tests {
             format!("{NAME} 0.1.21 is running · 3 terminals (this app: {THIS_VERSION})")
         );
         assert_eq!(message(&Found::Starting), format!("{NAME} {THIS_VERSION} is starting…"));
-        assert_eq!(message(&Found::Started), format!("{NAME} {THIS_VERSION} started"));
+        assert_eq!(message(&Found::Started), format!("{NAME} started (this app: {THIS_VERSION})"));
         assert!(message(&Found::NotAnswering("timed out".into())).contains(&format!("(this app: {THIS_VERSION})")));
         assert!(
             message(&Found::Failed("no shell".into())).starts_with(&format!("{NAME} {THIS_VERSION} could not start"))
