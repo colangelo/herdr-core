@@ -100,15 +100,29 @@ fn open() {
         Some(found) => notifier.post(&runtime, &message(&found)),
         None => {
             notifier.post(&runtime, &message(&Found::Starting));
-            // The launcher starts the installed core, never a core of its own.
-            let started = super::macos_bundle::installed_core_executable()
-                .map_or_else(super::macos_login::current_bundle_exe, Ok)
-                .and_then(|exe| super::macos_login::start_core_from_login_shell(&exe));
+            let started = core_to_start().and_then(|exe| super::macos_login::start_core_from_login_shell(&exe));
             if let Err(error) = started {
                 notifier.post(&runtime, &message(&Found::Failed(error.to_string())));
             }
         }
     }
+}
+
+/// The installed core, or this bundle when it is the core bundle. The
+/// launcher never starts a core of its own: its holders would carry the
+/// launcher's identity and turn it into another activation-only app.
+fn core_to_start() -> std::io::Result<std::path::PathBuf> {
+    if let Some(exe) = super::macos_bundle::installed_core_executable() {
+        return Ok(exe);
+    }
+    let exe = super::macos_login::current_bundle_exe()?;
+    if super::macos_bundle::is_launcher_executable(&exe) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "Herdr Core is not installed; install it with hc update",
+        ));
+    }
+    Ok(exe)
 }
 
 /// The default core's status, without starting one; `None` when nobody listens.
