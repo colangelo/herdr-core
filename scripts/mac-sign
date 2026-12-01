@@ -5,19 +5,42 @@ set -euo pipefail
 bin=${1:?usage: mac-sign herdr-core}
 root=$(cd "$(dirname "$0")/.." && pwd)
 . "$root/distribution/macos-identity"
-options=(--options runtime --entitlements "$root/distribution/macos-entitlements.plist" --identifier "$HC_MACOS_IDENTIFIER")
+options=(--options runtime --entitlements "$root/distribution/macos-entitlements.plist")
+# The Finder launcher inside the bundle (fork issue 478) has its own identifier.
+launcher_id="$HC_MACOS_IDENTIFIER.open"
 # Named by team, not certificate: a renewed certificate keeps macOS privacy grants.
-requirement="=designated => identifier \"$HC_MACOS_IDENTIFIER\" and anchor apple generic and certificate leaf[subject.OU] = \"$HC_MACOS_TEAM\""
+requirement_for() {
+  printf '=designated => identifier "%s" and anchor apple generic and certificate leaf[subject.OU] = "%s"' "$1" "$HC_MACOS_TEAM"
+}
+# Ad-hoc signatures carry no team, so they keep codesign's own requirement.
+with_requirement=0
+sign_one() {
+  local id=$1 path=$2
+  shift 2
+  local requirement=()
+  if [[ $with_requirement == 1 ]]; then
+    requirement=(-r "$(requirement_for "$id")")
+  fi
+  codesign --force "${options[@]}" --identifier "$id" ${requirement[@]+"${requirement[@]}"} "$@" "$path"
+}
+# Nested code first: the outer signature seals it.
 sign_target() {
   if [[ -d $bin/Contents/MacOS ]]; then
-    codesign --force "${options[@]}" "$@" "$bin/Contents/MacOS/herdr-core"
+    local launcher
+    for launcher in "$bin"/Contents/Helpers/*.app; do
+      [[ -d $launcher ]] || continue
+      sign_one "$launcher_id" "$launcher/Contents/MacOS/herdr-core" "$@"
+      sign_one "$launcher_id" "$launcher" "$@"
+    done
+    sign_one "$HC_MACOS_IDENTIFIER" "$bin/Contents/MacOS/herdr-core" "$@"
   fi
-  codesign --force "${options[@]}" "$@" "$bin"
+  sign_one "$HC_MACOS_IDENTIFIER" "$bin" "$@"
   codesign --verify --strict "$bin"
 }
 # A keychain identity (just release on the build Mac): the same team, no .p12.
 if [[ -n ${HC_SIGN_IDENTITY:-} ]]; then
-  sign_target --timestamp --sign "$HC_SIGN_IDENTITY" -r "$requirement"
+  with_requirement=1
+  sign_target --timestamp --sign "$HC_SIGN_IDENTITY"
   exit 0
 fi
 if [[ -z ${APPLE_CERTIFICATE_P12:-} && -z ${APPLE_CERTIFICATE_PASSWORD:-} ]]; then
@@ -55,4 +78,5 @@ identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Develop
 [[ -n $identity ]] || { echo 'mac-sign: no Developer ID Application identity found' >&2; exit 1; }
 # The DYLD entitlement preserves the environment inherited by terminal programs.
 # Keep the signing team and identifier stable across updates for privacy grants.
-sign_target --timestamp --keychain "$keychain" --sign "$identity" -r "$requirement"
+with_requirement=1
+sign_target --timestamp --keychain "$keychain" --sign "$identity"

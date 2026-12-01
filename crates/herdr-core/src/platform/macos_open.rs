@@ -1,4 +1,6 @@
-//! Opening Herdr Core.app from Finder or Spotlight (fork issue 478). The app
+//! Opening Herdr Core from Finder or Spotlight (fork issue 478): the launcher
+//! app install copies to ~/Applications, or the core bundle when no holder
+//! runs (a running holder is that bundle to LaunchServices). The app
 //! has no window: it checks in with AppKit so Finder sees a finished launch,
 //! starts the core if none runs, posts one notification that names the
 //! version, and exits.
@@ -39,7 +41,8 @@ pub(super) fn opened_by_launch_services(
     };
     let marked = service
         .is_some_and(|s| s.strip_prefix("application.").is_some_and(|r| r.starts_with(&format!("{IDENTIFIER}."))))
-        || bundle_id == Some(IDENTIFIER);
+        || bundle_id == Some(IDENTIFIER)
+        || bundle_id == Some(super::macos_bundle::LAUNCHER_ID);
     no_args && parent == 1 && marked
 }
 
@@ -97,7 +100,9 @@ fn open() {
         Some(found) => notifier.post(&runtime, &message(&found)),
         None => {
             notifier.post(&runtime, &message(&Found::Starting));
-            let started = super::macos_login::current_bundle_exe()
+            // The launcher starts the installed core, never a core of its own.
+            let started = super::macos_bundle::installed_core_executable()
+                .map_or_else(super::macos_login::current_bundle_exe, Ok)
                 .and_then(|exe| super::macos_login::start_core_from_login_shell(&exe));
             if let Err(error) = started {
                 notifier.post(&runtime, &message(&Found::Failed(error.to_string())));
@@ -260,6 +265,9 @@ mod tests {
         let service = format!("application.{IDENTIFIER}.123.456");
         assert!(opened_by_launch_services(&[], 1, Some(&service), None));
         assert!(opened_by_launch_services(&[], 1, None, Some(IDENTIFIER)));
+        let launcher = super::super::macos_bundle::LAUNCHER_ID;
+        assert!(opened_by_launch_services(&[], 1, None, Some(launcher)));
+        assert!(opened_by_launch_services(&[], 1, Some(&format!("application.{launcher}.7.8")), None));
         assert!(opened_by_launch_services(&args(&["-psn_0_12345"]), 1, Some(&service), None));
         // A terminal `hc` (shell parent), the core's own launchd jobs (arguments),
         // another app's open and a bare launchd job do not.

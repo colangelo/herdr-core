@@ -15,3 +15,14 @@ sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s
   "$root/distribution/macos-Info.plist" > "$app/Contents/Info.plist"
 sed -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" "$root/distribution/macos-login.plist" \
   > "$app/Contents/Library/LaunchAgents/$HC_MACOS_IDENTIFIER.login.plist"
+# The launcher that Finder and Spotlight open (fork issue 478): the same
+# executable under its own bundle identifier. Holders check in with AppKit as
+# this bundle, so an open of this bundle only activates a holder; install
+# copies the launcher to ~/Applications instead.
+launcher="$app/Contents/Helpers/$HC_MACOS_NAME.app"
+mkdir -p "$launcher/Contents/MacOS" "$launcher/Contents/Resources"
+cp "$root/distribution/macos/AppIcon.icns" "$launcher/Contents/Resources/AppIcon.icns"
+cp "$bin" "$launcher/Contents/MacOS/herdr-core"
+chmod 755 "$launcher/Contents/MacOS/herdr-core"
+sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s/@NAME@/$HC_MACOS_NAME/g" \
+  "$root/distribution/macos-open-Info.plist" > "$launcher/Contents/Info.plist"
