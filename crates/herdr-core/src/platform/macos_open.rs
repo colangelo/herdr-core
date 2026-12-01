@@ -2,10 +2,13 @@
 //! app install copies to ~/Applications, or the core bundle when no holder
 //! runs (a running holder is that bundle to LaunchServices). The app
 //! has no window: it checks in with AppKit so Finder sees a finished launch,
-//! starts the core if none runs, posts one notification that names the
-//! version, and exits.
+//! starts the core if none runs, reports what it found in a notification
+//! that names the version, and exits. When notifications are not allowed or
+//! do not arrive, the same text shows in a small alert: an open is never
+//! silent.
 
 use std::ffi::{OsString, c_void};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicI8, Ordering};
 use std::time::{Duration, Instant};
 
@@ -23,6 +26,7 @@ const DELIVERY_WAIT: Duration = Duration::from_secs(5);
 /// reported as not answering; the open never starts a second one beside it.
 const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const UN_AUTHORIZATION_ALERT: usize = 1 << 2;
+const OPEN_LOG_LIMIT: u64 = 64 * 1024;
 
 /// Whether LaunchServices opened this process as the app: no arguments
 /// (or only an old `-psn_` one), launchd as the parent, and LaunchServices'
@@ -96,16 +100,14 @@ fn open() {
     };
     check_in(&runtime);
     let notifier = Notifier::authorize(&runtime);
-    match running() {
-        Some(found) => notifier.post(&runtime, &message(&found)),
-        None => {
-            notifier.post(&runtime, &message(&Found::Starting));
-            let started = core_to_start().and_then(|exe| super::macos_login::start_core_from_login_shell(&exe));
-            if let Err(error) = started {
-                notifier.post(&runtime, &message(&Found::Failed(error.to_string())));
-            }
+    let found = running().unwrap_or_else(|| {
+        notifier.progress(&runtime, &message(&Found::Starting));
+        match core_to_start().and_then(|exe| super::macos_login::start_core_from_login_shell(&exe)) {
+            Ok(()) => running().unwrap_or_else(|| Found::NotAnswering("no core listens after the start".into())),
+            Err(error) => Found::Failed(error.to_string()),
         }
-    }
+    });
+    notifier.report(&runtime, &message(&found));
 }
 
 /// The installed core, or this bundle when it is the core bundle. The
@@ -169,15 +171,102 @@ fn check_in(runtime: &Runtime) {
     }
 }
 
+/// Shows `text` in an alert with an OK button and waits for it. The open
+/// is ac's own click, so the alert comes to the front.
+fn alert(runtime: &Runtime, text: &str) {
+    let alert = runtime.new_object(c"NSAlert");
+    let class = runtime.class(c"NSApplication");
+    if alert.is_null() || class.is_null() {
+        return;
+    }
+    // SAFETY: sharedApplication, respondsToSelector:, activate,
+    // activateIgnoringOtherApps:, setMessageText:, addButtonWithTitle: and
+    // runModal have these signatures; this runs on the main thread.
+    unsafe {
+        let object: unsafe extern "C" fn(Id, Sel) -> Id = runtime.send();
+        let responds: unsafe extern "C" fn(Id, Sel, Sel) -> i8 = runtime.send();
+        let plain: unsafe extern "C" fn(Id, Sel) = runtime.send();
+        let flag: unsafe extern "C" fn(Id, Sel, i8) = runtime.send();
+        let set: unsafe extern "C" fn(Id, Sel, Id) = runtime.send();
+        let button: unsafe extern "C" fn(Id, Sel, Id) -> Id = runtime.send();
+        let modal: unsafe extern "C" fn(Id, Sel) -> isize = runtime.send();
+        let app = object(class, runtime.sel(c"sharedApplication"));
+        if !app.is_null() {
+            let activate = runtime.sel(c"activate");
+            if responds(app, runtime.sel(c"respondsToSelector:"), activate) != 0 {
+                plain(app, activate);
+            } else {
+                flag(app, runtime.sel(c"activateIgnoringOtherApps:"), 1);
+            }
+        }
+        set(alert, runtime.sel(c"setMessageText:"), runtime.string(text));
+        button(alert, runtime.sel(c"addButtonWithTitle:"), runtime.string("OK"));
+        modal(alert, runtime.sel(c"runModal"));
+    }
+}
+
+/// Appends `text` to `open.log` in the core's state directory: stderr goes
+/// nowhere when LaunchServices starts the app, and the unified log hides an
+/// app's own lines as `<private>`. Kept under `OPEN_LOG_LIMIT`.
+fn log(text: &str) {
+    eprintln!("hc: {text}");
+    let Ok(paths) = crate::paths::Paths::from_env() else {
+        return;
+    };
+    if super::private_dir(&paths.state).is_err() {
+        return;
+    }
+    let path = paths.state.join("open.log");
+    let full = std::fs::metadata(&path).is_ok_and(|meta| meta.len() > OPEN_LOG_LIMIT);
+    let file = std::fs::OpenOptions::new().create(true).append(!full).write(true).truncate(full).open(&path);
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    if let Ok(mut file) = file {
+        let _ = std::io::Write::write_all(&mut file, format!("{secs} {text}\n").as_bytes());
+    }
+}
+
 /// -1 while waiting; then 1 granted or delivered, 0 denied or failed.
 static AUTHORIZED: AtomicI8 = AtomicI8::new(-1);
 static DELIVERED: AtomicI8 = AtomicI8::new(-1);
+/// The `NSError` a completion handler got, as "domain code: description".
+static AUTHORIZATION_ERROR: Mutex<Option<String>> = Mutex::new(None);
+static DELIVERY_ERROR: Mutex<Option<String>> = Mutex::new(None);
 
-unsafe extern "C" fn authorized(_block: *mut c_void, granted: i8, _error: Id) {
+/// An `NSError` as "domain code: description". Runs on the center's queue,
+/// so it loads its own handle to the (already loaded) runtime.
+fn error_text(error: Id) -> Option<String> {
+    if error.is_null() {
+        return None;
+    }
+    let Ok(runtime) = Runtime::load(&[]) else {
+        return Some("an error the runtime cannot read".into());
+    };
+    // SAFETY: domain and code are NSError's accessors, with these signatures.
+    let (domain, code) = unsafe {
+        let object: unsafe extern "C" fn(Id, Sel) -> Id = runtime.send();
+        let integer: unsafe extern "C" fn(Id, Sel) -> isize = runtime.send();
+        (runtime.text(object(error, runtime.sel(c"domain"))), integer(error, runtime.sel(c"code")))
+    };
+    Some(format!("{domain} {code}: {}", runtime.text(error)))
+}
+
+fn keep(slot: &Mutex<Option<String>>, text: Option<String>) {
+    if let Ok(mut slot) = slot.lock() {
+        *slot = text;
+    }
+}
+
+fn kept(slot: &Mutex<Option<String>>) -> Option<String> {
+    slot.lock().ok().and_then(|slot| slot.clone())
+}
+
+unsafe extern "C" fn authorized(_block: *mut c_void, granted: i8, error: Id) {
+    keep(&AUTHORIZATION_ERROR, error_text(error));
     AUTHORIZED.store(i8::from(granted != 0), Ordering::SeqCst);
 }
 
 unsafe extern "C" fn delivered(_block: *mut c_void, error: Id) {
+    keep(&DELIVERY_ERROR, error_text(error));
     DELIVERED.store(i8::from(error.is_null()), Ordering::SeqCst);
 }
 
@@ -224,17 +313,41 @@ impl Notifier {
             }
             center
         };
-        let allowed = !center.is_null() && wait(&AUTHORIZED, AUTHORIZATION_WAIT) == 1;
-        Self { center, allowed }
+        let answer = if center.is_null() { 0 } else { wait(&AUTHORIZED, AUTHORIZATION_WAIT) };
+        if answer != 1 {
+            let why = match (answer, kept(&AUTHORIZATION_ERROR)) {
+                (_, Some(error)) => error,
+                (0, None) => "denied".into(),
+                _ => format!("no answer within {} s", AUTHORIZATION_WAIT.as_secs()),
+            };
+            log(&format!("notifications not authorized: {why}"));
+        }
+        Self { center, allowed: answer == 1 }
     }
 
-    fn post(&self, runtime: &Runtime, text: &str) {
-        eprintln!("hc: {text}");
-        if !self.allowed {
+    /// A step on the way (the core is starting): a notification when allowed,
+    /// never an alert, which would hold the start until it is dismissed.
+    fn progress(&self, runtime: &Runtime, text: &str) {
+        log(text);
+        if self.allowed {
+            self.post(runtime, text);
+        }
+    }
+
+    /// What the open found: a notification, or an alert when that cannot be
+    /// shown.
+    fn report(&self, runtime: &Runtime, text: &str) {
+        log(text);
+        if self.allowed && self.post(runtime, text) {
             return;
         }
+        alert(runtime, text);
+    }
+
+    /// Whether the notification was delivered.
+    fn post(&self, runtime: &Runtime, text: &str) -> bool {
         let Ok(block) = GlobalBlock::leak(delivered as DeliveredFn) else {
-            return;
+            return false;
         };
         DELIVERED.store(-1, Ordering::SeqCst);
         // SAFETY: setTitle:, requestWithIdentifier:content:trigger: and
@@ -247,7 +360,7 @@ impl Notifier {
             let content = runtime.new_object(c"UNMutableNotificationContent");
             let class = runtime.class(c"UNNotificationRequest");
             if content.is_null() || class.is_null() {
-                return;
+                return false;
             }
             set(content, runtime.sel(c"setTitle:"), runtime.string(text));
             let request = make(
@@ -258,11 +371,17 @@ impl Notifier {
                 std::ptr::null_mut(),
             );
             if request.is_null() {
-                return;
+                return false;
             }
             add(self.center, runtime.sel(c"addNotificationRequest:withCompletionHandler:"), request, block);
         }
-        wait(&DELIVERED, DELIVERY_WAIT);
+        let delivered = wait(&DELIVERED, DELIVERY_WAIT) == 1;
+        if !delivered {
+            let why =
+                kept(&DELIVERY_ERROR).unwrap_or_else(|| format!("not delivered within {} s", DELIVERY_WAIT.as_secs()));
+            log(&format!("notification failed: {why}"));
+        }
+        delivered
     }
 }
 
