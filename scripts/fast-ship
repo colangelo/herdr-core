@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# fast-ship '<nextest filterset>': a small, committed fix is live on this Mac in minutes
+# (RULES/small-change-to-prod-in-10-minutes). Gate: the tests the filter selects plus the
+# release build. Then install (panes diffed, any change stops), push main, ask mac-m5 to
+# install on ac-mbm5, and only then the full check; a red check reinstalls the previous app.
+set -euo pipefail
+filter="${1:?usage: scripts/fast-ship '<nextest filterset, e.g. test(sweep)>'}"
+cd "$(git rev-parse --show-toplevel)"
+[ -z "$(git status --porcelain)" ] || { echo "fast-ship: commit first" >&2; exit 1; }
+sha=$(git rev-parse --short HEAD)
+stage="${HC_SHIP_STATE:-$HOME/.local/state/herdr-core-p1}/ship-$sha"
+mkdir -p "$stage"
+heavy=(lockf -k /tmp/m4m-heavy.lock nice -n 15 env CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=6
+  ZIG=/opt/homebrew/opt/zig@0.16/bin/zig)
+sign="$HOME/_sync/dev/macos-setup/bin/mac-sign"
+bell="$HOME/_sync/dev/infra/tools/agent-bell/agent-bell"
+t0=$(date +%s)
+
+"${heavy[@]}" cargo nextest run --locked -E "$filter"
+"${heavy[@]}" cargo build --release --locked -p herdr-core
+app="$stage/Herdr Core.app"
+[ ! -e "$app" ] || trash "$app"
+sh scripts/mac-bundle target/release/herdr-core "$app"
+"$sign" "$app/Contents/Helpers/Herdr Max Core.app" dev.herdr.max.core.open
+"$sign" "$app" dev.herdr.max.core
+prev="$stage/prev/Herdr Core.app"
+mkdir -p "$stage/prev"
+ditto "$(cd "$(dirname "$(readlink ~/.local/bin/herdr-core)")/../.." && pwd -P)" "$prev"
+
+panes() { herdr-max pane list | jq -r '.result.panes[].pane_id' | sort; }
+install() {
+  panes > "$stage/panes-before"
+  "$1/Contents/MacOS/herdr-core" --hc-install-bundle "$1/Contents/MacOS/herdr-core" ~/.local/bin/herdr-core
+  HC_SESSION=default timeout 180 sh scripts/restart-core.sh ~/.local/bin/herdr-core > /dev/null
+  sleep 3
+  panes > "$stage/panes-after"
+  diff "$stage/panes-before" "$stage/panes-after" || { echo "fast-ship: STOP, the pane list changed" >&2; exit 3; }
+}
+
+install "$app"
+echo "fast-ship: $sha live on this Mac after $(( $(date +%s) - t0 )) s"
+git push internal HEAD:main && git push origin HEAD:main
+"$bell" send --to mac-m5 --wake "fast-ship: install herdr-core main $sha on ac-mbm5 now (usual recipe, STOP on any pane loss)" || true
+
+if "${heavy[@]}" timeout 3000 just check > "$stage/check.log" 2>&1; then
+  echo "fast-ship: full check green ($stage/check.log)"
+else
+  echo "fast-ship: full check RED, reinstalling the previous app" >&2
+  install "$prev"
+  "$bell" send --to mac-m5 --wake "fast-ship: herdr-core $sha failed its full check; reinstall your previous core app now" || true
+  exit 1
+fi
