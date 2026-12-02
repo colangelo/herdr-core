@@ -1,21 +1,47 @@
 #!/bin/sh
-# Remake distribution/macos/AppIcon.icns from distribution/macos/core-logo.svg
-# (herdr's ram on amber, with a CORE band, so Herdr Core is told apart from
-# the herdr app). The art is full bleed: it fills the whole 1024 canvas with
-# no mask and no margin, and macOS draws the rounded square. Art that brings
-# its own rounded square gets put on a system plate on macOS 26 and later,
-# which shows as dark corners. Run by hand after changing the logo; needs
-# rsvg-convert and magick (Homebrew librsvg, imagemagick) and iconutil.
+# Remake the macOS icon from distribution/macos/core-logo.svg (herdr's ram on
+# amber, with a CORE band, so Herdr Core is told apart from the herdr app).
+#
+# The icon is an Icon Composer document (distribution/macos/AppIcon.icon): an
+# amber fill, kept amber in the dark appearance, under the ram and band layer.
+# actool compiles it to Assets.car (CFBundleIconName, macOS 26 and later) and
+# AppIcon.icns (CFBundleIconFile, older systems); both are committed, so
+# bundling needs no Xcode. A plain icns, even full bleed, gets a dark system
+# plate at small sizes when the icon style is Dark (fork issue 472).
+#
+# Run by hand after changing the logo; needs Xcode's actool.
 set -eu
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+mac="$root/distribution/macos"
+amber=$(sed -n 's/.*<rect width="512" height="512" fill="\(#[0-9a-fA-F]\{6\}\)"\/>.*/\1/p' "$mac/core-logo.svg")
+[ -n "$amber" ] || { echo "mac-icon: core-logo.svg has no full-size background rect" >&2; exit 1; }
+icon="$mac/AppIcon.icon"
+mkdir -p "$icon/Assets"
+grep -v '<rect width="512" height="512"' "$mac/core-logo.svg" > "$icon/Assets/core.svg"
+hex=${amber#\#}
+fill=$(awk -v r=$((0x$(echo "$hex" | cut -c1-2))) -v g=$((0x$(echo "$hex" | cut -c3-4))) -v b=$((0x$(echo "$hex" | cut -c5-6))) \
+  'BEGIN { printf "srgb:%.5f,%.5f,%.5f,1.00000", r / 255, g / 255, b / 255 }')
+cat > "$icon/icon.json" <<JSON
+{
+  "fill-specializations": [
+    { "value": { "solid": "$fill" } },
+    { "appearance": "dark", "value": { "solid": "$fill" } }
+  ],
+  "groups": [
+    {
+      "layers": [
+        { "name": "core", "image-name": "core.svg", "glass": false,
+          "position": { "scale": 2, "translation-in-points": [0, 0] } }
+      ],
+      "shadow": { "kind": "none", "opacity": 0 },
+      "translucency": { "enabled": false, "value": 0 }
+    }
+  ],
+  "supported-platforms": { "squares": ["macOS"] }
+}
+JSON
 work=$(mktemp -d "${TMPDIR:-/var/tmp}/hc-icon.XXXXXX")
 trap 'rm -rf "$work"' EXIT HUP INT TERM
-rsvg-convert -w 1024 -h 1024 "$root/distribution/macos/core-logo.svg" -o "$work/icon.png"
-set_dir="$work/AppIcon.iconset"
-mkdir "$set_dir"
-for size in 16 32 128 256 512; do
-  magick "$work/icon.png" -resize "${size}x${size}" "$set_dir/icon_${size}x${size}.png"
-  double=$((size * 2))
-  magick "$work/icon.png" -resize "${double}x${double}" "$set_dir/icon_${size}x${size}@2x.png"
-done
-iconutil -c icns "$set_dir" -o "$root/distribution/macos/AppIcon.icns"
+xcrun actool --compile "$work" --platform macosx --minimum-deployment-target 13.0 --app-icon AppIcon \
+  --output-partial-info-plist "$work/partial.plist" "$icon" >/dev/null
+cp "$work/Assets.car" "$work/AppIcon.icns" "$mac/"

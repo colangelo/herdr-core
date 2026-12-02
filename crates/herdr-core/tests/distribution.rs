@@ -762,6 +762,7 @@ fn the_bundle_carries_a_signed_launcher_with_its_own_identifier() {
     assert_eq!(id(&app), identifier);
     assert_eq!(id(&launcher), format!("{identifier}.open"));
     assert!(launcher.join("Contents/Resources/AppIcon.icns").is_file());
+    assert!(launcher.join("Contents/Resources/Assets.car").is_file());
     let signed = Command::new("codesign").args(["-dv"]).arg(&launcher).output().unwrap();
     let details = String::from_utf8_lossy(&signed.stderr);
     assert!(details.contains(&format!("Identifier={identifier}.open")), "{details}");

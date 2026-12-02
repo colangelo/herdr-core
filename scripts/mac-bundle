@@ -8,7 +8,7 @@ root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 version=$("$bin" --version)
 version=${version#hc }
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents"
-cp "$root/distribution/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+cp "$root/distribution/macos/AppIcon.icns" "$root/distribution/macos/Assets.car" "$app/Contents/Resources/"
 cp "$bin" "$app/Contents/MacOS/herdr-core"
 chmod 755 "$app/Contents/MacOS/herdr-core"
 sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s/@NAME@/$HC_MACOS_NAME/g" \
@@ -21,7 +21,7 @@ sed -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" "$root/distribution/macos-login.p
 # copies the launcher to ~/Applications instead.
 launcher="$app/Contents/Helpers/$HC_MACOS_NAME.app"
 mkdir -p "$launcher/Contents/MacOS" "$launcher/Contents/Resources"
-cp "$root/distribution/macos/AppIcon.icns" "$launcher/Contents/Resources/AppIcon.icns"
+cp "$root/distribution/macos/AppIcon.icns" "$root/distribution/macos/Assets.car" "$launcher/Contents/Resources/"
 cp "$bin" "$launcher/Contents/MacOS/herdr-core"
 chmod 755 "$launcher/Contents/MacOS/herdr-core"
 sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s/@NAME@/$HC_MACOS_NAME/g" \
