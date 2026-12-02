@@ -76,12 +76,7 @@ pub fn sweep(tokens: &[String]) {
         return;
     }
     for (signal, wait) in [(libc::SIGHUP, 500), (libc::SIGTERM, 500), (libc::SIGKILL, 2000)] {
-        let mut pids = members(tokens);
-        if signal == libc::SIGHUP && pids.is_empty() {
-            // A process's environment can be temporarily unreadable during exec.
-            std::thread::sleep(Duration::from_millis(50));
-            pids = members(tokens);
-        }
+        let pids = members_twice(tokens);
         if pids.is_empty() {
             return;
         }
@@ -91,11 +86,24 @@ pub fn sweep(tokens: &[String]) {
         let deadline = Instant::now() + Duration::from_millis(wait);
         while Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(25));
-            if members(tokens).is_empty() {
+            if members_twice(tokens).is_empty() {
                 return;
             }
         }
     }
+}
+
+/// `members`, looking a second time before calling the set empty: a process's
+/// environment is unreadable for a moment while it execs (Homebrew's python3
+/// re-executes itself as Python.app), at any step of the sweep, not only the first.
+#[cfg(unix)]
+fn members_twice(tokens: &[String]) -> Vec<i32> {
+    let found = members(tokens);
+    if !found.is_empty() {
+        return found;
+    }
+    std::thread::sleep(Duration::from_millis(50));
+    members(tokens)
 }
 
 /// Live processes (zombies, us and hc's own processes excluded) whose
