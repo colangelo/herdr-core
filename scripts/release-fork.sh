@@ -79,7 +79,7 @@ for path in "$app" "$out/stage/herdr-core"; do
     die "$path: the designated requirement does not name the team"
 done
 [[ $("$app/Contents/MacOS/herdr-core" --version) = "hc $version" ]] || die "the bundle does not run"
-[[ -f "$app/Contents/Resources/AppIcon.icns" ]] || die "the bundle has no icon"
+[[ -f "$app/Contents/Resources/AppIcon.icns" && -f "$app/Contents/Resources/Assets.car" ]] || die "the bundle has no icon"
 
 step "5/5 package and manifest"
 archive="$out/herdr-core-$target.tar.gz"

@@ -156,8 +156,10 @@ fn release_archive_binaries_verify_independently() {
     std::fs::rename(extracted.join("herdr-core"), &standalone).unwrap();
     // The icon Privacy & Security draws, sealed by the bundle's signature.
     assert!(extracted.join("Herdr Core.app/Contents/Resources/AppIcon.icns").is_file());
+    assert!(extracted.join("Herdr Core.app/Contents/Resources/Assets.car").is_file());
     let plist = std::fs::read_to_string(extracted.join("Herdr Core.app/Contents/Info.plist")).unwrap();
     assert!(plist.contains("<key>CFBundleIconFile</key><string>AppIcon</string>"), "{plist}");
+    assert!(plist.contains("<key>CFBundleIconName</key><string>AppIcon</string>"), "{plist}");
     for path in [extracted.join("Herdr Core.app"), standalone] {
         let out = Command::new("codesign")
             .args(["--verify", "--strict"])
