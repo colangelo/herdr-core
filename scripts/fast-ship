@@ -1,12 +1,37 @@
 #!/usr/bin/env bash
-# fast-ship '<nextest filterset>': a small, committed fix is live on this Mac in minutes
+# fast-ship ['<nextest filterset>']: a small, committed fix is live on this Mac in minutes
 # (RULES/small-change-to-prod-in-10-minutes). Gate: the tests the filter selects plus the
 # release build. Then install (panes diffed, any change stops), push main, ask mac-m5 to
-# install on ac-mbm5, and only then the full check; a red check reinstalls the previous app.
+# install on ac-mbm5, and only then the full check; a red check reinstalls the previous app
+# and reverts the shipped commits on main. Without a filter, the tests come from the files
+# changed since internal/main.
 set -euo pipefail
-filter="${1:?usage: scripts/fast-ship '<nextest filterset, e.g. test(sweep)>'}"
 cd "$(git rev-parse --show-toplevel)"
 [ -z "$(git status --porcelain)" ] || { echo "fast-ship: commit first" >&2; exit 1; }
+git fetch -q internal
+base=$(git rev-parse internal/main)
+[ "$base" != "$(git rev-parse HEAD)" ] || { echo "fast-ship: nothing new over internal/main" >&2; exit 1; }
+
+# The tests that cover the files changed since main: a src file maps to its top module,
+# a tests file to its binary, packaging to the distribution tests; anything that can
+# reach everything (manifests, build.rs, lib or main, vendored code) runs all.
+targeted() {
+  local parts=() f m
+  while IFS= read -r f; do
+    case "$f" in
+      Cargo.toml|Cargo.lock|rust-toolchain.toml|crates/herdr-core/Cargo.toml|crates/herdr-core/build.rs|\
+      crates/herdr-core/src/lib.rs|crates/herdr-core/src/main.rs|crates/ghostty-vt/*|vendor/*) echo "all()"; return ;;
+      crates/herdr-core/src/*.rs) m=${f#crates/herdr-core/src/}; m=${m%.rs}; parts+=("test(/^${m%%/*}::/)") ;;
+      crates/herdr-core/tests/*/*) echo "all()"; return ;;
+      crates/herdr-core/tests/*.rs) m=${f##*/}; parts+=("binary(${m%.rs})") ;;
+      distribution/*|scripts/mac-*) parts+=("binary(distribution)" "binary(macos_distribution)") ;;
+    esac
+  done < <(git diff --name-only "$base" HEAD)
+  [ ${#parts[@]} -gt 0 ] || { echo none; return; }
+  printf '%s\n' "${parts[@]}" | sort -u | paste -sd'|' - | sed 's/|/ | /g'
+}
+filter="${1:-$(targeted)}"
+echo "fast-ship: gate tests: $filter"
 sha=$(git rev-parse --short HEAD)
 stage="${HC_SHIP_STATE:-$HOME/.local/state/herdr-core-p1}/ship-$sha"
 mkdir -p "$stage"
@@ -16,7 +41,7 @@ sign="$HOME/_sync/dev/macos-setup/bin/mac-sign"
 bell="$HOME/_sync/dev/infra/tools/agent-bell/agent-bell"
 t0=$(date +%s)
 
-"${heavy[@]}" cargo nextest run --locked -E "$filter"
+[ "$filter" = none ] || "${heavy[@]}" cargo nextest run --locked -E "$filter"
 "${heavy[@]}" cargo build --release --locked -p herdr-core
 app="$stage/Herdr Core.app"
 [ ! -e "$app" ] || trash "$app"
@@ -40,13 +65,15 @@ install() {
 install "$app"
 echo "fast-ship: $sha live on this Mac after $(( $(date +%s) - t0 )) s"
 git push internal HEAD:main && git push origin HEAD:main
-"$bell" send --to mac-m5 --wake "fast-ship: install herdr-core main $sha on ac-mbm5 now (usual recipe, STOP on any pane loss)" || true
+"$bell" send --to mac-m5 --wake --urgent "fast-ship: install herdr-core main $sha on ac-mbm5 now (usual recipe, STOP on any pane loss)" || true
 
 if "${heavy[@]}" timeout 3000 just check > "$stage/check.log" 2>&1; then
   echo "fast-ship: full check green ($stage/check.log)"
 else
   echo "fast-ship: full check RED, reinstalling the previous app" >&2
   install "$prev"
-  "$bell" send --to mac-m5 --wake "fast-ship: herdr-core $sha failed its full check; reinstall your previous core app now" || true
+  git revert --no-edit "$base..$sha" && git push internal HEAD:main && git push origin HEAD:main \
+    || echo "fast-ship: the revert or its push failed: revert $base..$sha on main by hand" >&2
+  "$bell" send --to mac-m5 --wake --urgent "fast-ship: herdr-core $sha failed its full check; reinstall your previous core app now" || true
   exit 1
 fi
