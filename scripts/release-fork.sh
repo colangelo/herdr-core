@@ -10,8 +10,8 @@
 #   scripts/release-fork.sh --publish  # and publish (needs ac's go)
 #
 # HC_SIGN_IDENTITY picks the identity (default: the keychain's first Apple
-# Development one). HC_BUILD_LOCK (default /tmp/m4m-heavy.lock) serializes the
-# cargo build with the Mac's other heavy jobs; set it empty to skip.
+# Development one). The cargo build takes a slot of m4m-heavy (the Mac's queue
+# for heavy jobs) when it is installed; set HC_HEAVY empty to skip it.
 set -euo pipefail
 
 publish=0
@@ -51,8 +51,8 @@ step "2/5 build hc $version"
 zig=${ZIG:-}
 [[ -n $zig || ! -x /opt/homebrew/opt/zig@0.16/bin/zig ]] || zig=/opt/homebrew/opt/zig@0.16/bin/zig
 build=(env CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" ${zig:+ZIG="$zig"} cargo build --release --locked -p herdr-core)
-if [[ -n ${HC_BUILD_LOCK-/tmp/m4m-heavy.lock} ]] && command -v lockf >/dev/null; then
-  build=(lockf -k "${HC_BUILD_LOCK-/tmp/m4m-heavy.lock}" nice -n 15 "${build[@]}")
+if [[ -n ${HC_HEAVY-1} ]] && command -v m4m-heavy >/dev/null; then
+  build=(m4m-heavy --repo herdr-core -- "${build[@]}")
 fi
 "${build[@]}"
 bin=$target_dir/release/herdr-core

@@ -35,7 +35,7 @@ echo "fast-ship: gate tests: $filter"
 sha=$(git rev-parse --short HEAD)
 stage="${HC_SHIP_STATE:-$HOME/.local/state/herdr-core-p1}/ship-$sha"
 mkdir -p "$stage"
-heavy=(lockf -k /tmp/m4m-heavy.lock nice -n 15 env CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=6
+heavy=(m4m-heavy --repo herdr-core -- env CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=6
   ZIG=/opt/homebrew/opt/zig@0.16/bin/zig)
 sign="$HOME/_sync/dev/macos-setup/bin/mac-sign"
 bell="$HOME/_sync/dev/infra/tools/agent-bell/agent-bell"
