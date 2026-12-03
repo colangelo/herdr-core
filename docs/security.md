@@ -70,6 +70,7 @@ See [machines](machines.md).
 On Unix, sockets live under `$XDG_RUNTIME_DIR/herdr-core/` when set.
 Otherwise core uses `/run/user/<uid>/herdr-core/` if that runtime directory exists, then falls back to the session's state directory.
 The client socket is named `<session>.sock`; holder sockets sit beside it.
+With `stable_ssh_agent = true` (off by default), the symlink `<session>.ssh-agent.sock` sits there too: programs get it as `SSH_AUTH_SOCK`, so any agent it is pointed at is reachable by every program the core runs.
 On Windows, pipe names include the account name and session.
 
 `HC_SOCKET` overrides the client endpoint. Otherwise the socket setting in config can override it.

@@ -1428,6 +1428,13 @@
             "minimum": 0,
             "type": "integer"
           },
+          "ssh_agent_link": {
+            "description": "With `stable_ssh_agent` on (Unix): the symlink programs get as\nSSH_AUTH_SOCK. Repoint it to change the agent new programs reach; absent when off.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "uptime_ms": {
             "format": "uint64",
             "minimum": 0,

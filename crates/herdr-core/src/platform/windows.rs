@@ -360,6 +360,11 @@ pub fn remove_endpoint(_: &Path) {}
 // --- Files -----------------------------------------------------------------
 
 /// Default homes for state and config (XDG_STATE_HOME / XDG_CONFIG_HOME win).
+/// Agents here are named pipes, not files a symlink can stand in for: never linked.
+pub fn point_link(_link: &Path, _target: Option<&std::ffi::OsStr>) -> io::Result<bool> {
+    Ok(false)
+}
+
 pub fn data_dirs() -> (PathBuf, PathBuf) {
     let profile = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| r"C:\".into());
     let local = std::env::var_os("LOCALAPPDATA").map_or_else(|| profile.join(r"AppData\Local"), PathBuf::from);

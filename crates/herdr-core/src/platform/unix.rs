@@ -167,6 +167,29 @@ pub fn private_dir(path: &Path) -> io::Result<()> {
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
 }
 
+/// Points the symlink `link` at `target`, or removes it when there is none,
+/// through a temporary link and a rename. Anything at `link` that is not a
+/// symlink is left alone and reported; a target that is the link itself (a core
+/// started from one of its own terminals) leaves the link as it is.
+pub fn point_link(link: &Path, target: Option<&std::ffi::OsStr>) -> io::Result<bool> {
+    if std::fs::symlink_metadata(link).is_ok_and(|m| !m.file_type().is_symlink()) {
+        return Err(io::Error::other(format!("{} exists and is not a symlink", link.display())));
+    }
+    match target {
+        Some(target) if Path::new(target) == link => {}
+        Some(target) => {
+            let tmp = link.with_extension(format!("{}.tmp", super::random_hex()));
+            std::os::unix::fs::symlink(target, &tmp)?;
+            std::fs::rename(&tmp, link).inspect_err(|_| drop(std::fs::remove_file(&tmp)))?;
+        }
+        None => match std::fs::remove_file(link) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+            _ => {}
+        },
+    }
+    Ok(true)
+}
+
 /// A new file only this user can read or write, even in an existing directory.
 pub fn private_file(path: &Path) -> io::Result<File> {
     use std::os::unix::fs::OpenOptionsExt;

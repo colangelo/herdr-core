@@ -35,6 +35,10 @@ pub struct Config {
     /// timeout on top), and to send anything at all before its line is
     /// given up and dialed again (default 30).
     pub machine_timeout: Option<f64>,
+    /// Unix: programs get SSH_AUTH_SOCK as a fixed symlink beside the socket,
+    /// pointed at the core's own agent at core start, that a tool may repoint
+    /// (default off). Read at core start.
+    pub stable_ssh_agent: Option<bool>,
 }
 
 fn seconds<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Duration>, D::Error> {

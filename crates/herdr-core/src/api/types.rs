@@ -161,6 +161,10 @@ pub struct StatusResult {
     pub keeps_running_after_logout: Option<bool>,
     /// Account for the administrator's loginctl enable-linger command.
     pub logout_linger_user: Option<String>,
+    /// With `stable_ssh_agent` on (Unix): the symlink programs get as
+    /// SSH_AUTH_SOCK. Repoint it to change the agent new programs reach; absent when off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_agent_link: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]

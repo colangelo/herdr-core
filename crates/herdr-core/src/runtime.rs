@@ -29,6 +29,8 @@ pub struct Core {
     /// Set by `server.restart`: on stop, hand over instead of ending programs.
     pub restart: std::sync::atomic::AtomicBool,
     pub paths: Paths,
+    /// With `stable_ssh_agent`: the symlink programs get as SSH_AUTH_SOCK.
+    pub ssh_agent_link: Option<PathBuf>,
     pub state: Mutex<State>,
     /// Woken on every lifecycle change; waiters re-check what they need.
     pub changed: Notify,
@@ -170,6 +172,22 @@ fn finish_reason(killed: bool, stopping: bool, host_shutdown: bool) -> &'static 
     }
 }
 
+/// With `stable_ssh_agent` on: the link beside the socket (so it fits a socket
+/// path), pointed at the core's own agent, or removed when it has none.
+fn ssh_agent_link(paths: &Paths) -> Option<PathBuf> {
+    if crate::config::load(&paths.config).ok()?.stable_ssh_agent != Some(true) {
+        return None;
+    }
+    let link = paths.socket.with_extension("ssh-agent.sock");
+    match platform::point_link(&link, std::env::var_os("SSH_AUTH_SOCK").as_deref()) {
+        Ok(linked) => linked.then_some(link),
+        Err(e) => {
+            let _ = writeln!(io::stderr(), "core: stable_ssh_agent: cannot link {}: {e}", link.display());
+            None
+        }
+    }
+}
+
 impl Core {
     pub fn start(paths: Paths, info: CoreInfo) -> io::Result<Arc<Core>> {
         let mut reg: Registry = read_state(&paths.state.join("terminals.json"))?;
@@ -186,6 +204,7 @@ impl Core {
         let machines = read_state(&paths.state.join("machines.json"))?;
         let peers = read_state(&paths.state.join("peers.json"))?;
         let (jobs, jobs_rx) = tokio::sync::mpsc::unbounded_channel();
+        let ssh_agent_link = ssh_agent_link(&paths);
         let core = Arc::new(Core {
             info,
             login_session: platform::login_session(),
@@ -194,6 +213,7 @@ impl Core {
             restart: Default::default(),
             registry_writer: RegistryWriter::new(paths.state.join("terminals.json"))?,
             paths,
+            ssh_agent_link,
             state: Mutex::new(State { reg, docs, machines, peers, ..Default::default() }),
             changed: Notify::new(),
             jobs,
@@ -212,6 +232,15 @@ impl Core {
     /// `run` reports it).
     pub fn settings(&self) -> crate::config::Config {
         crate::config::load(&self.paths.config).unwrap_or_default()
+    }
+
+    /// The environment programs start from: the core's, with the stable agent link.
+    pub async fn program_env(&self) -> std::collections::BTreeMap<String, String> {
+        let mut env = platform::program_env().await;
+        if let Some(link) = &self.ssh_agent_link {
+            env.insert("SSH_AUTH_SOCK".into(), link.display().to_string());
+        }
+        env
     }
 
     pub fn headless(&self) -> (u16, u16) {

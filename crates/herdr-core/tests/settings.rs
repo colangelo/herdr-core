@@ -205,3 +205,47 @@ fn the_session_flag_overrides_hc_session() {
     assert!(!s.socket().exists(), "HC_SESSION's core was not started");
     s.hc(&["--session", "other", "server", "stop"]);
 }
+
+/// What a new program sees: `agent=<SSH_AUTH_SOCK>=><where that link points><`.
+fn agent_seen(s: &Session) -> String {
+    let t = run(s, &["sh", "-c", "echo \"agent=$SSH_AUTH_SOCK=>$(readlink \"$SSH_AUTH_SOCK\")<\"; sleep 100"]);
+    wait_until("agent line", || text(s, &t).contains('<'));
+    let line = text(s, &t);
+    line[line.find("agent=").unwrap()..=line.find('<').unwrap()].to_string()
+}
+
+fn with_agent(on: bool) -> (Session, std::path::PathBuf) {
+    let mut s = Session::new();
+    s.env.push(("SSH_AUTH_SOCK".into(), "/var/tmp/no-such-agent.sock".into()));
+    if on {
+        config(&s, "stable_ssh_agent = true\n");
+    }
+    let link = s.root.join("run/herdr-core/test.ssh-agent.sock");
+    (s, link)
+}
+
+#[test]
+fn without_stable_ssh_agent_programs_get_the_cores_own_agent() {
+    let (s, link) = with_agent(false);
+    assert_eq!(agent_seen(&s), "agent=/var/tmp/no-such-agent.sock=><");
+    assert!(s.json(&["server", "status"]).get("ssh_agent_link").is_none());
+    assert!(std::fs::symlink_metadata(link).is_err());
+}
+
+#[test]
+fn stable_ssh_agent_gives_programs_a_link_to_the_cores_agent() {
+    let (s, link) = with_agent(true);
+    assert_eq!(agent_seen(&s), format!("agent={}=>/var/tmp/no-such-agent.sock<", link.display()));
+    assert_eq!(s.json(&["server", "status"])["ssh_agent_link"], link.display().to_string());
+}
+
+#[test]
+fn a_repointed_ssh_agent_link_reaches_new_programs_without_a_restart() {
+    let (s, link) = with_agent(true);
+    let pid = s.json(&["server", "status"])["pid"].clone();
+    let tmp = link.with_extension("new");
+    std::os::unix::fs::symlink("/var/tmp/forwarded-agent.sock", &tmp).unwrap();
+    std::fs::rename(&tmp, &link).unwrap();
+    assert_eq!(agent_seen(&s), format!("agent={}=>/var/tmp/forwarded-agent.sock<", link.display()));
+    assert_eq!(s.json(&["server", "status"])["pid"], pid);
+}
