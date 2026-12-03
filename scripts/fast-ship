@@ -41,7 +41,25 @@ sign="$HOME/_sync/dev/macos-setup/bin/mac-sign"
 bell="$HOME/_sync/dev/infra/tools/agent-bell/agent-bell"
 t0=$(date +%s)
 
-[ "$filter" = none ] || "${heavy[@]}" cargo nextest run --locked -E "$filter"
+# Delivery events for the dashboard (monitoring tools/delivery-events): best effort, never fatal.
+emitter="$HOME/_sync/dev/monitoring/tools/delivery-events/delivery_events.py"
+iso() { date -u -r "$1" +%Y-%m-%dT%H:%M:%SZ; }
+emit() { # step start-epoch end-epoch [ok] [detail]
+  [ -f "$emitter" ] || return 0
+  python3 "$emitter" emit --project herdr-core --change "$sha" --step "$1" --start "$(iso "$2")" \
+    --end "$(iso "$3")" --ok "${4:-true}" --source fast-ship ${5:+--detail "$5"} > /dev/null 2>&1 || true
+}
+# Ready: the last commit since main that is not gate-only (style, fixup, format, lint, ci).
+ready=$(git log --format='%ct %s' "$base..HEAD" \
+  | awk '{s=$0; sub(/^[0-9]+ /, "", s)} s !~ /^((style|format|lint|ci)[(:!]|fixup!|fix ci|ruff format)/ {print $1; exit}')
+ready=${ready:-$(git log --reverse --format=%ct "$base..HEAD" | head -1)}
+emit ready "$ready" "$ready"
+
+t=$(date +%s)
+[ "$filter" = none ] || "${heavy[@]}" cargo nextest run --locked -E "$filter" \
+  || { emit test "$t" "$(date +%s)" false gate; exit 1; }
+emit test "$t" "$(date +%s)" true gate
+t=$(date +%s)
 "${heavy[@]}" cargo build --release --locked -p herdr-core
 app="$stage/Herdr Core.app"
 [ ! -e "$app" ] || trash "$app"
@@ -62,14 +80,23 @@ install() {
   diff "$stage/panes-before" "$stage/panes-after" || { echo "fast-ship: STOP, the pane list changed" >&2; exit 3; }
 }
 
+emit build "$t" "$(date +%s)" true "release build, bundle, sign"
+t=$(date +%s)
 install "$app"
+live=$(date +%s)
+emit deploy "$t" "$live" true m4m
+emit live "$live" "$live" true m4m
+emit total "$ready" "$live" true m4m
 echo "fast-ship: $sha live on this Mac after $(( $(date +%s) - t0 )) s"
 git push internal HEAD:main && git push origin HEAD:main
 "$bell" send --to mac-m5 --wake --urgent "fast-ship: install herdr-core main $sha on ac-mbm5 now (usual recipe, STOP on any pane loss)" || true
 
+t=$(date +%s)
 if "${heavy[@]}" timeout 3000 just check > "$stage/check.log" 2>&1; then
+  emit x-post_deploy_suite "$t" "$(date +%s)" true "just check"
   echo "fast-ship: full check green ($stage/check.log)"
 else
+  emit x-post_deploy_suite "$t" "$(date +%s)" false "just check"
   echo "fast-ship: full check RED, reinstalling the previous app" >&2
   install "$prev"
   git revert --no-edit "$base..$sha" && git push internal HEAD:main && git push origin HEAD:main \
