@@ -14,9 +14,11 @@ fn get_and_list_show_viewer_typing() {
     assert!(get(&s, &t).get("viewer_input_ms").is_none(), "absent before anyone types");
     v.typed(b"abc");
     wait_until("draft shows in get", || get(&s, &t)["viewer_draft"] == true);
+    assert_eq!(get(&s, &t)["viewer_draft_len"], 3);
     assert!(get(&s, &t)["viewer_input_ms"].as_u64().is_some());
     let listed = v.conn.call("terminal.list", json!({}));
     assert!(listed.to_string().contains("\"viewer_draft\":true"), "{listed}");
     v.typed(b"\r");
     wait_until("enter clears it", || get(&s, &t)["viewer_draft"] == false);
+    assert_eq!(get(&s, &t)["viewer_draft_len"], 0);
 }

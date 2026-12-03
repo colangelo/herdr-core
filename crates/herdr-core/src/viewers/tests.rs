@@ -198,7 +198,28 @@ fn the_draft_scan_follows_text_enter_and_cancel_keys() {
     assert!(draft_after(&[b"abc\x1b[A\x1b[D\x1bOP"]), "arrows and SS3 keep the draft");
     assert!(!draft_after(&[b"\x1b[A"]), "arrows alone type nothing");
     assert!(draft_after(&[b"abc", b"\x1b", b"[", b"1;5C"]), "sequences may span chunks");
-    assert!(draft_after(&[b"ab\x7f\x08"]), "backspace keeps it");
+    assert!(draft_after(&[b"abc\x7f"]), "backspace takes one back");
+    assert!(!draft_after(&[b"ab\x7f\x08"]), "backspacing every character empties it");
+}
+
+fn len_after(chunks: &[&[u8]]) -> u32 {
+    let mut v = ViewerInput::default();
+    chunks.iter().for_each(|c| v.scan(c));
+    v.draft_len
+}
+
+#[test]
+fn the_draft_length_counts_characters_never_bytes() {
+    assert_eq!(len_after(&[b"abc"]), 3);
+    assert_eq!(len_after(&["caffè 日本".as_bytes()]), 8, "one per character");
+    assert_eq!(len_after(&[b"abcd\x7f\x7f"]), 2);
+    assert_eq!(len_after(&[b"\x7f\x7fab"]), 2, "backspace on an empty line takes nothing");
+    assert_eq!(len_after(&[b"abc\x1b[D\x1b[A"]), 3, "keys are not characters");
+    assert_eq!(len_after(&[b"\x1b[200~ab\ncd\x1b[201~"]), 5, "a paste counts every character");
+    for clear in [b'\r', 0x03, 0x15, 0x04] {
+        assert_eq!(len_after(&[b"abc", &[clear]]), 0, "{clear:#x}");
+    }
+    assert_eq!(len_after(&[b"abc\rxy"]), 2, "a new draft after enter");
 }
 
 #[test]

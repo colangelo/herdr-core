@@ -498,6 +498,7 @@ impl Serialize for Public {
             if let Some(at) = self.0.viewer_input.at_ms {
                 fields.insert("viewer_input_ms".into(), at.into());
                 fields.insert("viewer_draft".into(), self.0.viewer_input.draft.into());
+                fields.insert("viewer_draft_len".into(), self.0.viewer_input.draft_len.into());
             }
         }
         value.serialize(s)
@@ -525,6 +526,13 @@ impl JsonSchema for Public {
                 serde_json::json!({
                     "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
                     "type": "boolean"
+                }),
+            );
+            props.insert(
+                "viewer_draft_len".into(),
+                serde_json::json!({
+                    "description": "Characters in that draft (backspace takes one back; the clears above reset it), never the text. Present with `viewer_input_ms`; in a `viewer_input` event as `draft_len`, as of that event.",
+                    "type": "integer", "format": "uint32", "minimum": 0
                 }),
             );
         }

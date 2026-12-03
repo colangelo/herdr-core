@@ -39,6 +39,8 @@ pub struct ViewerInput {
     pub at_ms: Option<u64>,
     /// Best guess: text typed and not yet sent, cleared, or cancelled.
     pub draft: bool,
+    /// Characters typed into the current draft (backspace takes one back); never the text.
+    pub draft_len: u32,
     esc: Scan,
     paste: bool,
 }
@@ -56,7 +58,16 @@ enum Scan {
 }
 
 impl ViewerInput {
+    /// A text byte: one more character unless it continues a UTF-8 one.
+    fn text(&mut self, b: u8) {
+        self.draft = true;
+        if b & 0xc0 != 0x80 {
+            self.draft_len = self.draft_len.saturating_add(1);
+        }
+    }
+
     /// Fold typed bytes in order. Text sets the draft; enter, ctrl-c, ctrl-u and ctrl-d clear it;
+    /// backspace takes one character back (clearing it at zero);
     /// escape sequences leave it, except that text inside a bracketed paste counts.
     pub fn scan(&mut self, bytes: &[u8]) {
         for &b in bytes {
@@ -64,16 +75,24 @@ impl ViewerInput {
                 Scan::Ground => match b {
                     0x1b => Scan::Escape,
                     _ if self.paste => {
-                        self.draft = true;
+                        self.text(b);
                         Scan::Ground
                     }
                     b'\r' | b'\n' | 0x03 | 0x04 | 0x15 => {
                         self.draft = false;
+                        self.draft_len = 0;
                         Scan::Ground
                     }
-                    0x00..=0x1f | 0x7f => Scan::Ground,
+                    0x08 | 0x7f => {
+                        self.draft_len = self.draft_len.saturating_sub(1);
+                        if self.draft_len == 0 {
+                            self.draft = false;
+                        }
+                        Scan::Ground
+                    }
+                    0x00..=0x1f => Scan::Ground,
                     _ => {
-                        self.draft = true;
+                        self.text(b);
                         Scan::Ground
                     }
                 },
@@ -433,9 +452,10 @@ impl Core {
         let (was, last) = (v.draft, v.at_ms);
         v.scan(bytes);
         v.at_ms = Some(now);
-        let (draft, resumed) = (v.draft, last.is_none_or(|at| now.saturating_sub(at) > VIEWER_PAUSE_MS));
+        let (draft, len, resumed) =
+            (v.draft, v.draft_len, last.is_none_or(|at| now.saturating_sub(at) > VIEWER_PAUSE_MS));
         if draft != was || resumed {
-            self.emit(st, "viewer_input", id, serde_json::json!({"draft": draft, "at_ms": now}));
+            self.emit(st, "viewer_input", id, serde_json::json!({"draft": draft, "draft_len": len, "at_ms": now}));
         }
     }
 

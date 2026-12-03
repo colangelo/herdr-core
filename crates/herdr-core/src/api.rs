@@ -24,7 +24,7 @@ pub const FEATURES: &[&str] = &[
     "max.passive_size",
     // `terminal.get` reports the TCP ports a live terminal's processes listen on.
     "max.ports",
-    // Terminal records report `viewer_input_ms` and `viewer_draft` (typing through viewers); event `viewer_input`.
+    // Terminal records report `viewer_input_ms`, `viewer_draft` and `viewer_draft_len` (typing through viewers); event `viewer_input`.
     "max.viewer_input",
     "framed",
     "attach",

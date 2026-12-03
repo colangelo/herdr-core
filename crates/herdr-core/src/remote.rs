@@ -637,6 +637,7 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
         "viewer_input" => {
             record["viewer_input_ms"] = data["at_ms"].clone();
             record["viewer_draft"] = data["draft"].clone();
+            record["viewer_draft_len"] = data["draft_len"].clone();
         }
         "foreground" => record["foreground"] = data.clone(),
         _ => {}
