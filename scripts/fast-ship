@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # fast-ship ['<nextest filterset>']: a small, committed fix is live on this Mac in minutes
-# (RULES/small-change-to-prod-in-10-minutes). Gate: the tests the filter selects plus the
-# release build. Then install (panes diffed, any change stops), push main, ask mac-m5 to
-# install on ac-mbm5, and only then the full check; a red check reinstalls the previous app
+# (RULES/small-change-to-prod-in-10-minutes). Gate: the tests the filter selects (each Mac
+# also needs its release build). Then push main and ask mac-m5 to install on ac-mbm5 (both Macs build at
+# once), install here (panes diffed, any change stops and tells mac-m5), and only then the
+# full check; a red check reinstalls the previous app
 # and reverts the shipped commits on main. Without a filter, the tests come from the files
 # changed since internal/main.
 set -euo pipefail
@@ -59,6 +60,9 @@ t=$(date +%s)
 [ "$filter" = none ] || "${heavy[@]}" cargo nextest run --locked -E "$filter" \
   || { emit test "$t" "$(date +%s)" false gate; exit 1; }
 emit test "$t" "$(date +%s)" true gate
+# Green gate: publish now, so ac-mbm5 builds while this Mac does.
+git push internal HEAD:main && git push origin HEAD:main
+"$bell" send --to mac-m5 --wake --urgent "fast-ship: install herdr-core main $sha on ac-mbm5 now (usual recipe, STOP on any pane loss)" || true
 t=$(date +%s)
 "${heavy[@]}" cargo build --release --locked -p herdr-core
 app="$stage/Herdr Core.app"
@@ -77,7 +81,11 @@ install() {
   HC_SESSION=default timeout 180 sh scripts/restart-core.sh ~/.local/bin/herdr-core > /dev/null
   sleep 3
   panes > "$stage/panes-after"
-  diff "$stage/panes-before" "$stage/panes-after" || { echo "fast-ship: STOP, the pane list changed" >&2; exit 3; }
+  diff "$stage/panes-before" "$stage/panes-after" || {
+    echo "fast-ship: STOP, the pane list changed" >&2
+    "$bell" send --to mac-m5 --wake --urgent "fast-ship: STOP, m4m lost panes installing $sha; do not install it, or reinstall your previous core app" || true
+    exit 3
+  }
 }
 
 emit build "$t" "$(date +%s)" true "release build, bundle, sign"
@@ -88,8 +96,6 @@ emit deploy "$t" "$live" true m4m
 emit live "$live" "$live" true m4m
 emit total "$ready" "$live" true m4m
 echo "fast-ship: $sha live on this Mac after $(( $(date +%s) - t0 )) s"
-git push internal HEAD:main && git push origin HEAD:main
-"$bell" send --to mac-m5 --wake --urgent "fast-ship: install herdr-core main $sha on ac-mbm5 now (usual recipe, STOP on any pane loss)" || true
 
 t=$(date +%s)
 if "${heavy[@]}" timeout 3000 just check > "$stage/check.log" 2>&1; then
