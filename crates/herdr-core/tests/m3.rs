@@ -192,6 +192,23 @@ fn a_new_viewer_sees_the_status_and_7501_questions_are_answered_once() {
     assert!(!String::from_utf8_lossy(&v.raw).contains("\x1b]7501;?\x1b\\"), "query reached the viewer");
 }
 
+/// A viewer such as `hc attach` under Rex gets each status record as it changes, not only
+/// the one in its first paint, so the outer terminal can show it (herdr-max #492).
+#[test]
+fn a_viewer_receives_each_status_change_live() {
+    let s = Session::new();
+    let t = run(
+        &s,
+        &["sh", "-c", &script(&s, "r state=working:app=fake; w a; r state=done:app=fake; echo END; sleep 100")],
+    );
+    wait_status(&s, &t, "working");
+    let mut v = Viewer::attach(&s, &t, 80, 24, json!({}));
+    touch(&s, "a");
+    v.shows("END");
+    let reports = v.screen.take_status_reports();
+    assert!(reports.iter().any(|r| r.id.is_empty() && r.state == "done" && r.app == "fake"), "{reports:?}");
+}
+
 #[test]
 fn a_core_crash_does_not_count_old_turns_twice() {
     let s = Session::new();
