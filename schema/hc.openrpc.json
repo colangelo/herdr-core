@@ -536,6 +536,16 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "viewer_draft": {
+            "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+            "type": "boolean"
+          },
+          "viewer_input_ms": {
+            "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
           }
         },
         "required": [
@@ -1266,6 +1276,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "viewer_draft": {
+            "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+            "type": "boolean"
+          },
+          "viewer_input_ms": {
+            "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "wait": {
             "anyOf": [
               {
@@ -1757,6 +1777,16 @@
           "turn": {
             "default": 0,
             "description": "Goes up each time the status leaves `working`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_draft": {
+            "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+            "type": "boolean"
+          },
+          "viewer_input_ms": {
+            "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"

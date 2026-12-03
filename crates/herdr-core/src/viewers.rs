@@ -29,6 +29,81 @@ pub struct Display {
     pub cell: Option<[u32; 2]>,
 }
 
+/// Typing after this long without any counts as new activity (an event).
+const VIEWER_PAUSE_MS: u64 = 2000;
+
+/// What a person typing through viewers has left on a terminal (memory only).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct ViewerInput {
+    /// Unix ms of the last typed chunk; None if nobody typed since the core started.
+    pub at_ms: Option<u64>,
+    /// Best guess: text typed and not yet sent, cleared, or cancelled.
+    pub draft: bool,
+    esc: Scan,
+    paste: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Scan {
+    #[default]
+    Ground,
+    /// After ESC.
+    Escape,
+    /// After ESC O or another introducer taking one more byte.
+    One,
+    /// In a CSI: the number so far, and whether the parameters are only that number.
+    Csi(u32, bool),
+}
+
+impl ViewerInput {
+    /// Fold typed bytes in order. Text sets the draft; enter, ctrl-c, ctrl-u and ctrl-d clear it;
+    /// escape sequences leave it, except that text inside a bracketed paste counts.
+    pub fn scan(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.esc = match self.esc {
+                Scan::Ground => match b {
+                    0x1b => Scan::Escape,
+                    _ if self.paste => {
+                        self.draft = true;
+                        Scan::Ground
+                    }
+                    b'\r' | b'\n' | 0x03 | 0x04 | 0x15 => {
+                        self.draft = false;
+                        Scan::Ground
+                    }
+                    0x00..=0x1f | 0x7f => Scan::Ground,
+                    _ => {
+                        self.draft = true;
+                        Scan::Ground
+                    }
+                },
+                Scan::Escape => match b {
+                    b'[' => Scan::Csi(0, true),
+                    0x1b => Scan::Escape,
+                    _ => Scan::One,
+                },
+                // The byte after ESC (or ESC O) is part of the sequence; skip it.
+                Scan::One => Scan::Ground,
+                Scan::Csi(n, only) => match b {
+                    b'0'..=b'9' => Scan::Csi(n.saturating_mul(10).saturating_add((b - b'0') as u32), only),
+                    0x20..=0x3f => Scan::Csi(n, false),
+                    0x40..=0x7e => {
+                        if b == b'~' && only {
+                            match n {
+                                200 => self.paste = true,
+                                201 => self.paste = false,
+                                _ => {}
+                            }
+                        }
+                        Scan::Ground
+                    }
+                    _ => Scan::Ground,
+                },
+            };
+        }
+    }
+}
+
 pub struct Viewer {
     pub conn: Arc<Conn>,
     pub channel: u32,
@@ -324,6 +399,9 @@ impl Core {
         };
         if let Some(id) = id {
             let (bytes, answered) = Self::viewer(&mut st, conn, channel).unwrap().1.answers.input(bytes, automatic);
+            if !automatic {
+                self.note_viewer_input(&mut st, id, &bytes);
+            }
             let mut now = Vec::new();
             let mut from = 0;
             let viewer = Some((conn, channel));
@@ -339,6 +417,25 @@ impl Core {
             if let Some(link) = st.link(id) {
                 link.input(id, &now);
             }
+        }
+    }
+
+    /// A person typed through a viewer: remember when, and whether a draft is likely pending.
+    /// Kept in memory only; core's own sends never change it. Events mark a changed draft,
+    /// or typing that resumes after a pause, never each keystroke.
+    fn note_viewer_input(&self, st: &mut State, id: u32, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let now = crate::runtime::now_ms();
+        let Some(t) = st.reg.terminals.get_mut(&id) else { return };
+        let v = &mut t.viewer_input;
+        let (was, last) = (v.draft, v.at_ms);
+        v.scan(bytes);
+        v.at_ms = Some(now);
+        let (draft, resumed) = (v.draft, last.is_none_or(|at| now.saturating_sub(at) > VIEWER_PAUSE_MS));
+        if draft != was || resumed {
+            self.emit(st, "viewer_input", id, serde_json::json!({"draft": draft, "at_ms": now}));
         }
     }
 

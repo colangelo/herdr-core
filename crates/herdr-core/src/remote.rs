@@ -634,6 +634,10 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
         "labels" => set(record, &["labels"]),
         "keep" => set(record, &["keep"]),
         "size" => set(record, &["cols", "rows"]),
+        "viewer_input" => {
+            record["viewer_input_ms"] = data["at_ms"].clone();
+            record["viewer_draft"] = data["draft"].clone();
+        }
         "foreground" => record["foreground"] = data.clone(),
         _ => {}
     }

@@ -128,6 +128,7 @@ impl Core {
             t.reported = false;
             t.title.clear();
             t.full_screen = false;
+            t.viewer_input = Default::default();
             t.win32_input = false;
             t.printed = 0;
             t.screen = "exact".into();

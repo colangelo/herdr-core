@@ -178,3 +178,112 @@ fn a_passive_size_viewer_types_but_never_sets_the_size() {
     core.detach(&leader, Some(led));
     assert_eq!(size(&core), core.headless(), "with only a passive viewer it runs at the headless size");
 }
+
+fn draft_after(chunks: &[&[u8]]) -> bool {
+    let mut v = ViewerInput::default();
+    chunks.iter().for_each(|c| v.scan(c));
+    v.draft
+}
+
+#[test]
+fn the_draft_scan_follows_text_enter_and_cancel_keys() {
+    assert!(draft_after(&[b"abc"]));
+    assert!(draft_after(&["caffè 日本".as_bytes()]));
+    assert!(!draft_after(&[b"abc\r"]), "enter in the same chunk clears");
+    assert!(!draft_after(&[b"abc\n"]));
+    assert!(draft_after(&[b"\rabc"]), "order matters inside a chunk");
+    for cancel in [0x03u8, 0x15, 0x04] {
+        assert!(!draft_after(&[b"abc", &[cancel]]), "{cancel:#x}");
+    }
+    assert!(draft_after(&[b"abc\x1b[A\x1b[D\x1bOP"]), "arrows and SS3 keep the draft");
+    assert!(!draft_after(&[b"\x1b[A"]), "arrows alone type nothing");
+    assert!(draft_after(&[b"abc", b"\x1b", b"[", b"1;5C"]), "sequences may span chunks");
+    assert!(draft_after(&[b"ab\x7f\x08"]), "backspace keeps it");
+}
+
+#[test]
+fn text_inside_a_bracketed_paste_counts_even_a_newline() {
+    assert!(draft_after(&[b"\x1b[200~line\n\x1b[201~"]));
+    assert!(draft_after(&[b"\x1b[200~\r\x1b[201~"]), "a pasted newline is text, not enter");
+    assert!(!draft_after(&[b"\x1b[200~x\x1b[201~\r"]), "enter after the paste sends it");
+    assert!(draft_after(&[b"\x1b[200~a", b"b\r", b"\x1b[201~"]), "paste spanning chunks");
+    assert!(!draft_after(&[b"\x1b[200~\x1b[201~"]), "an empty paste types nothing");
+    assert!(!draft_after(&[b"\x1b[200~x\x1b[201~\x03"]));
+}
+
+#[test]
+fn viewer_typing_is_recorded_on_the_terminal_and_only_that_typing() {
+    let root = crate::test_tmp().join(format!("hc-vinput-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let id = {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(
+                crate::terminals::NewTerminal { argv: vec!["sh".into()], cols: 80, rows: 24, ..Default::default() },
+                0,
+            )
+            .unwrap();
+        st.screens.insert(id, ghostty_vt::Terminal::new(80, 24, 1 << 20));
+        id
+    };
+    let request = |observe, passive_size| AttachRequest {
+        observe,
+        passive_size,
+        resize_notifications: false,
+        history: 0,
+        size: (80, 24),
+        display: Display::default(),
+        resumed: false,
+        if_instance: None,
+    };
+    let seen = |core: &Core| {
+        let st = core.lock();
+        let v = &st.reg.terminals[&id].viewer_input;
+        (v.at_ms, v.draft)
+    };
+    let observer = Arc::new(Conn::default());
+    let watching = core.attach(&observer, id, request(true, false)).unwrap();
+    core.viewer_input(&observer, watching, b"abc", false);
+    assert_eq!(seen(&core), (None, false), "an observer cannot type");
+
+    let viewer = Arc::new(Conn::default());
+    let channel = core.attach(&viewer, id, request(false, false)).unwrap();
+    core.viewer_input(&viewer, channel, b"abc", true);
+    assert_eq!(seen(&core), (None, false), "automatic input is not typing");
+
+    core.viewer_input(&viewer, channel, b"abc", false);
+    let (at, draft) = seen(&core);
+    assert!(at.is_some() && draft);
+    core.viewer_input(&viewer, channel, b"\r", false);
+    assert!(!seen(&core).1, "enter clears the draft");
+    assert!(seen(&core).0 >= at);
+
+    let hidden = Arc::new(Conn::default());
+    let passive = core.attach(&hidden, id, request(false, true)).unwrap();
+    core.viewer_input(&hidden, passive, b"hi", false);
+    assert!(seen(&core).1, "a passive-size viewer's typing counts");
+
+    let json = serde_json::to_value(crate::terminals::Public(core.lock().reg.terminals[&id].clone())).unwrap();
+    assert_eq!(json["viewer_draft"], true);
+    assert!(json["viewer_input_ms"].as_u64().is_some());
+}
+
+#[test]
+fn no_viewer_fields_before_anyone_types() {
+    assert!(crate::api::FEATURES.contains(&"max.viewer_input"));
+    let mut reg = crate::terminals::Registry::default();
+    let id = reg
+        .create(crate::terminals::NewTerminal { argv: vec!["sh".into()], cols: 80, rows: 24, ..Default::default() }, 0)
+        .unwrap();
+    let t = reg.terminals[&id].clone();
+    let json = serde_json::to_value(crate::terminals::Public(t)).unwrap();
+    assert!(json.get("viewer_input_ms").is_none() && json.get("viewer_draft").is_none());
+}

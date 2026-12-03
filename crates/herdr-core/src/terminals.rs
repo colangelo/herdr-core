@@ -115,6 +115,10 @@ pub struct Terminal {
     /// viewer must hear it too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub win32_input: bool,
+    /// Typing seen through viewers (memory only, shown by `Public`).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) viewer_input: crate::viewers::ViewerInput,
     /// Crash-only cleanup token: used if its holder is lost, never on a normal end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
@@ -346,6 +350,7 @@ impl Registry {
                 printed: 0,
                 full_screen: false,
                 win32_input: false,
+                viewer_input: Default::default(),
                 seen_ms: None,
                 submit: new.template.as_ref().and_then(|t| t.submit.clone()),
                 stop: new.template.as_ref().and_then(|t| t.stop.clone()),
@@ -490,6 +495,10 @@ impl Serialize for Public {
         let mut value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
         if let Some(fields) = value.as_object_mut() {
             PRIVATE.iter().for_each(|k| drop(fields.remove(*k)));
+            if let Some(at) = self.0.viewer_input.at_ms {
+                fields.insert("viewer_input_ms".into(), at.into());
+                fields.insert("viewer_draft".into(), self.0.viewer_input.draft.into());
+            }
         }
         value.serialize(s)
     }
@@ -504,6 +513,20 @@ impl JsonSchema for Public {
         let mut schema = Terminal::json_schema(generator);
         if let Some(props) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
             PRIVATE.iter().for_each(|k| drop(props.remove(*k)));
+            props.insert(
+                "viewer_input_ms".into(),
+                serde_json::json!({
+                    "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
+                    "type": "integer", "format": "uint64", "minimum": 0
+                }),
+            );
+            props.insert(
+                "viewer_draft".into(),
+                serde_json::json!({
+                    "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+                    "type": "boolean"
+                }),
+            );
         }
         if let Some(required) = schema.get_mut("required").and_then(|r| r.as_array_mut()) {
             required.retain(|k| !k.as_str().is_some_and(|k| PRIVATE.contains(&k)));

@@ -74,6 +74,14 @@ JSON of a live terminal also lists `ports` (`[{port, address}]`): the TCP ports
 its program and the processes under it listen on, read at that moment; absent
 when none, and never on Windows.
 
+On a core advertising `max.viewer_input`, a terminal record (`get`, `ls`, events)
+carries `viewer_input_ms` (unix ms of the last typing through a viewer) and
+`viewer_draft` (best guess that typed text is still unsent) once someone has typed
+after the core started; both are absent before, and are not saved. Messages sent
+with `send` or `keys` never change them. Check them before typing into a terminal a
+person may be using: if `viewer_draft` is true or `viewer_input_ms` is recent, queue
+or refuse your message. The `viewer_input` event reports changes.
+
 `read --lines 0` reads only the visible screen. History reads may scroll a
 full-screen app, then restore its view. While its status is `working`,
 `blocked` or `error`, history reads return only the screen immediately,
