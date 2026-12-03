@@ -415,6 +415,10 @@ pub struct AttachParams {
     #[arg(long)]
     #[serde(default)]
     pub observe: bool,
+    /// Type, but never set the size: the terminal keeps the size other viewers set.
+    #[arg(long, conflicts_with = "observe")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passive_size: bool,
     /// Observer understands core-to-viewer RESIZE before replacement paints.
     #[arg(skip)]
     #[serde(default)]

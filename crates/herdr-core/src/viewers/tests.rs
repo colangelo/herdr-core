@@ -32,6 +32,7 @@ fn resize_drags_serialize_nothing_without_observers_and_only_latest_when_stalled
     let leader = Arc::new(Conn::default());
     let request = |observe, resize_notifications| AttachRequest {
         observe,
+        passive_size: false,
         resize_notifications,
         history: 0,
         size: (80, 24),
@@ -119,4 +120,61 @@ fn a_writer_with_no_repaint_waiting_does_not_wait_for_the_state_lock() {
     assert_eq!(waited, Ok(()));
     drop(core);
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_passive_size_viewer_types_but_never_sets_the_size() {
+    let root = crate::test_tmp().join(format!("hc-passive-{}", crate::platform::random_hex()));
+    let paths = crate::paths::Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "test".into(), name: "test".into() }).unwrap();
+    let id = {
+        let mut st = core.lock();
+        let id = st
+            .reg
+            .create(
+                crate::terminals::NewTerminal { argv: vec!["sh".into()], cols: 80, rows: 24, ..Default::default() },
+                0,
+            )
+            .unwrap();
+        st.screens.insert(id, ghostty_vt::Terminal::new(80, 24, 1 << 20));
+        id
+    };
+    let request = |passive_size, size| AttachRequest {
+        observe: false,
+        passive_size,
+        resize_notifications: true,
+        history: 0,
+        size,
+        display: Display::default(),
+        resumed: false,
+        if_instance: None,
+    };
+    let size = |core: &Core| {
+        let st = core.lock();
+        let t = &st.reg.terminals[&id];
+        (t.cols, t.rows)
+    };
+
+    let leader = Arc::new(Conn::default());
+    let led = core.attach(&leader, id, request(false, (120, 40))).unwrap();
+    assert_eq!(size(&core), (120, 40));
+
+    let hidden = Arc::new(Conn::default());
+    let passive = core.attach(&hidden, id, request(true, (47, 23))).unwrap();
+    assert_eq!(size(&core), (120, 40), "attaching does not size it");
+    core.viewer_input(&hidden, passive, b"x", false);
+    core.viewer_focus(&hidden, passive, true);
+    core.viewer_resize(&hidden, passive, 30, 10);
+    assert_eq!(size(&core), (120, 40), "typing, focus and resize do not size it");
+
+    core.viewer_resize(&leader, led, 100, 30);
+    assert_eq!(size(&core), (100, 30), "the sizing viewer still does");
+    core.detach(&leader, Some(led));
+    assert_eq!(size(&core), core.headless(), "with only a passive viewer it runs at the headless size");
 }

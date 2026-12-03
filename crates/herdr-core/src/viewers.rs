@@ -33,6 +33,8 @@ pub struct Viewer {
     pub conn: Arc<Conn>,
     pub channel: u32,
     pub observe: bool,
+    /// Types, but never sets the size or display facts (a hidden window must not resize the program).
+    passive_size: bool,
     resize_notifications: bool,
     repaint_pending: bool,
     size: (u16, u16),
@@ -42,6 +44,13 @@ pub struct Viewer {
     /// An unfinished sequence exceeded continuation tracking; skip its tail.
     pub(crate) recovering: bool,
     answers: crate::relay::Answers,
+}
+
+impl Viewer {
+    /// Whether it can be the viewer whose size and display facts count.
+    fn leads(&self) -> bool {
+        !self.observe && !self.passive_size
+    }
 }
 
 impl Display {
@@ -59,6 +68,8 @@ fn rgb(hex: &Option<String>) -> Option<Rgb> {
 
 pub struct AttachRequest {
     pub observe: bool,
+    /// Types, but the terminal keeps the size the other viewers set.
+    pub passive_size: bool,
     pub resize_notifications: bool,
     pub history: usize,
     pub size: (u16, u16),
@@ -89,7 +100,8 @@ impl Core {
             conn: conn.clone(),
             channel,
             observe: req.observe,
-            resize_notifications: req.observe && req.resize_notifications,
+            passive_size: req.passive_size,
+            resize_notifications: (req.observe || req.passive_size) && req.resize_notifications,
             repaint_pending: false,
             size: req.size,
             active_at: (!req.resumed).then(Instant::now),
@@ -97,14 +109,14 @@ impl Core {
             recovering,
             answers: Default::default(),
         });
-        if !req.observe {
+        if !req.observe && !req.passive_size {
             self.apply_size(&mut st, id);
         }
         let paint = first_paint(&st, id, req.history);
         st.viewers.get_mut(&id).unwrap().last_mut().unwrap().repaint_pending = false;
         conn.with(|out| {
             out.open_paused(channel);
-            if req.observe && req.resize_notifications {
+            if (req.observe || req.passive_size) && req.resize_notifications {
                 let t = &st.reg.terminals[&id];
                 let size = [t.cols.to_le_bytes(), t.rows.to_le_bytes()].concat();
                 out.resize(channel, &size);
@@ -297,7 +309,9 @@ impl Core {
             return None;
         }
         v.active_at = Some(Instant::now());
-        self.apply_size(st, id);
+        if !v.passive_size {
+            self.apply_size(st, id);
+        }
         Some(id)
     }
 
@@ -342,7 +356,7 @@ impl Core {
         v.display.cell = display.cell.or(v.display.cell);
         let display = st.viewers[&id]
             .iter()
-            .filter(|v| !v.observe)
+            .filter(|v| v.leads())
             .max_by_key(|v| v.active_at)
             .filter(|v| Arc::ptr_eq(&v.conn, conn) && v.channel == channel)
             .map(|v| v.display.clone());
@@ -376,7 +390,7 @@ impl Core {
             let mut typing_left = false;
             vs.retain(|v| {
                 let leaves = Arc::ptr_eq(&v.conn, conn) && channel.is_none_or(|c| c == v.channel);
-                typing_left |= leaves && !v.observe;
+                typing_left |= leaves && v.leads();
                 !leaves
             });
             if typing_left {
@@ -392,7 +406,7 @@ impl Core {
     /// The most recently active typing viewer sets size and display facts;
     /// with none, the terminal runs headless.
     fn apply_size(&self, st: &mut State, id: u32) {
-        let leader = st.viewers.get(&id).and_then(|vs| vs.iter().filter(|v| !v.observe).max_by_key(|v| v.active_at));
+        let leader = st.viewers.get(&id).and_then(|vs| vs.iter().filter(|v| v.leads()).max_by_key(|v| v.active_at));
         let (cols, rows) = leader.map_or_else(|| self.headless(), |v| v.size);
         let display = leader.map(|v| v.display.clone());
         if !st.screens.contains_key(&id) {

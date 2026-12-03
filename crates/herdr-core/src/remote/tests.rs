@@ -160,6 +160,26 @@ async fn an_instance_check_goes_only_to_a_core_that_makes_it() {
 }
 
 #[tokio::test]
+async fn a_passive_size_attach_goes_only_to_a_core_that_keeps_it_passive() {
+    for keeps in [false, true] {
+        let (frames, mut sent) = mpsc::unbounded_channel();
+        let line = Line::new(frames, &json!({"features": if keeps { vec!["max.passive_size"] } else { vec![] }}));
+        let params = json!({"terminal": "t1", "passive_size": true});
+        let called = line.call("away", "terminal.attach", params, Duration::from_millis(20)).await;
+        let attaches: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok())
+            .map(|frame| serde_json::from_slice::<Value>(&frame[wire::HEADER..]).unwrap())
+            .filter(|req| req["method"] == "terminal.attach")
+            .collect();
+        assert_eq!(attaches.len(), keeps as usize);
+        if keeps {
+            assert_eq!(attaches[0]["params"]["passive_size"], true, "the far core gets it unchanged");
+        } else {
+            assert_eq!(called.unwrap_err().kind, "needs_update", "an older core would size the terminal");
+        }
+    }
+}
+
+#[tokio::test]
 async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
     for (feature, confirmed) in [(false, true), (true, false), (true, true)] {
         let root = crate::test_tmp().join(format!(

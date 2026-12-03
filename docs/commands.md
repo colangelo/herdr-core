@@ -85,6 +85,7 @@ Arguments:
 Options:
       --json               JSON output even in a terminal
       --observe            Watch only: never type or resize
+      --passive-size       Type, but never set the size: the terminal keeps the size other viewers set
       --history <HISTORY>  Scrollback lines to show first (main screen only) [default: 0]
   -h, --help               Print help
 ```

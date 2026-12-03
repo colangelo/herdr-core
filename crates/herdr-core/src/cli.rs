@@ -349,7 +349,7 @@ fn bare(paths: &Paths, json: bool) -> Result<Option<Out>, RpcError> {
     } else {
         chosen
     };
-    eprintln!("{}", crate::attach::run(paths, &address, false, 0)?);
+    eprintln!("{}", crate::attach::run(paths, &address, false, false, 0)?);
     Ok(None)
 }
 
@@ -381,7 +381,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             return Ok(None);
         }
         Cmd::Attach(p) => {
-            let message = crate::attach::run(&paths, &pick(p.terminal)?, p.observe, p.history)?;
+            let message = crate::attach::run(&paths, &pick(p.terminal)?, p.observe, p.passive_size, p.history)?;
             eprintln!("{message}");
             return Ok(None);
         }

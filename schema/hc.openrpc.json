@@ -2580,6 +2580,15 @@
           }
         },
         {
+          "description": "Type, but never set the size: the terminal keeps the size other viewers set.",
+          "name": "passive_size",
+          "required": false,
+          "schema": {
+            "description": "Type, but never set the size: the terminal keeps the size other viewers set.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "Observer understands core-to-viewer RESIZE before replacement paints.",
           "name": "resize_notifications",
           "required": false,

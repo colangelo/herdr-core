@@ -20,6 +20,8 @@ pub const FEATURES: &[&str] = &[
     "max.fork",
     // Terminals report their program's `instance`; send, keys, kill and attach take `if_instance`.
     "max.instance",
+    // `terminal.attach` takes `passive_size`: a viewer that types but never sets the size.
+    "max.passive_size",
     "framed",
     "attach",
     "events",
@@ -481,6 +483,7 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
     }
     let req = crate::viewers::AttachRequest {
         observe: p.observe,
+        passive_size: p.passive_size,
         resize_notifications: p.resize_notifications,
         history: p.history,
         size: (p.cols, p.rows),
@@ -492,7 +495,7 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
     Ok(AttachResult {
         channel,
         terminal: Public(record(core, id)?),
-        resize_notifications: p.observe && p.resize_notifications,
+        resize_notifications: (p.observe || p.passive_size) && p.resize_notifications,
         automatic_input: true,
     })
 }
