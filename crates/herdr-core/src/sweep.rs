@@ -67,6 +67,11 @@ pub fn members(_: &[String]) -> Vec<i32> {
     Vec::new()
 }
 
+#[cfg(windows)]
+pub fn tree(_: &[String], _: &[i32]) -> Vec<i32> {
+    Vec::new()
+}
+
 /// Hang up, then terminate, then kill every process carrying one of
 /// `tokens`, looking again before each step (they may fork). Returns once none
 /// remain or KILL had its time.
@@ -115,14 +120,22 @@ pub fn members(tokens: &[String]) -> Vec<i32> {
     if tokens.is_empty() {
         return Vec::new();
     }
+    tree(tokens, &[])
+}
+
+/// `members`, plus `roots` (a terminal's program, whose environment macOS may
+/// hide) and their descendants, if they live.
+#[cfg(unix)]
+pub fn tree(tokens: &[String], roots: &[i32]) -> Vec<i32> {
     let entries: std::collections::HashSet<Vec<u8>> =
         tokens.iter().map(|t| format!("{VAR}={t}").into_bytes()).collect();
     let runtime = format!("{RUNTIME}=1").into_bytes();
     let me = std::process::id() as i32;
     let (mut set, mut hc) = (std::collections::HashSet::new(), std::collections::HashSet::new());
     let live: Vec<(i32, i32, u64)> = processes().into_iter().filter(|(pid, ..)| *pid != me).collect();
+    set.extend(roots.iter().filter(|r| live.iter().any(|(pid, ..)| pid == *r)));
     let oldest = oldest(tokens);
-    for &(pid, ..) in live.iter().filter(|(.., started)| *started >= oldest) {
+    for &(pid, ..) in live.iter().filter(|(.., started)| !tokens.is_empty() && *started >= oldest) {
         let Some(env) = environ(pid) else { continue };
         let mut vars = env.split(|b| *b == 0);
         if vars.clone().any(|e| e == runtime) {

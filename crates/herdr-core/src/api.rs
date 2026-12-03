@@ -22,6 +22,8 @@ pub const FEATURES: &[&str] = &[
     "max.instance",
     // `terminal.attach` takes `passive_size`: a viewer that types but never sets the size.
     "max.passive_size",
+    // `terminal.get` reports the TCP ports a live terminal's processes listen on.
+    "max.ports",
     "framed",
     "attach",
     "events",
@@ -95,8 +97,8 @@ methods! { Ctx<'_>;
     "terminal.list" => terminal_list, ListParams => ListResult,
         "Live terminals (all with `all`), optionally filtered by labels.",
         errors [];
-    "terminal.get" => terminal_get, TerminalParams => Public,
-        "One terminal's facts, live or finished.",
+    "terminal.get" => terminal_get, TerminalParams => GetResult,
+        "One terminal's facts, live or finished; a live one's also the TCP ports its program's processes listen on.",
         errors ["not_found", "machine_unknown"];
     "terminal.kill" => terminal_kill, KillParams => Public,
         "End the program: hangup, then terminate, then kill. Returns the observed result.",
@@ -324,12 +326,29 @@ async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcEr
     Ok(ListResult { terminals, hidden_finished, machines })
 }
 
-async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<GetResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
     core.saw(p.caller.as_deref(), id);
-    let result = record(core, id).map(Public);
+    let result = record(core, id);
     core.flush_observed().await?;
-    result
+    let terminal = result?;
+    let ports = match (terminal.is_live(), terminal.pid) {
+        (true, Some(pid)) => {
+            let scopes: Vec<String> = terminal.scope.iter().cloned().collect();
+            let look = move || crate::platform::listening_tcp(&crate::sweep::tree(&scopes, &[pid as i32]));
+            ports(tokio::task::spawn_blocking(look).await.unwrap_or_default())
+        }
+        _ => Vec::new(),
+    };
+    Ok(GetResult { terminal: Public(terminal), ports })
+}
+
+/// Sorted, each once.
+fn ports(found: Vec<(u16, std::net::IpAddr)>) -> Vec<Port> {
+    let mut ports: Vec<Port> = found.into_iter().map(|(port, ip)| Port { port, address: ip.to_string() }).collect();
+    ports.sort();
+    ports.dedup();
+    ports
 }
 
 async fn terminal_kill(core: Ctx<'_>, p: KillParams) -> Result<Public, RpcError> {

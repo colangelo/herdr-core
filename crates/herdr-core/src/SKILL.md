@@ -69,7 +69,10 @@ hc interrupt review                # stop its current turn, not the process
 In human-readable output, `ls` shows the `where` label or the current folder;
 `get` shows the full current folder. Both fall back to the launch folder when
 it is unknown. JSON keeps `cwd` as the launch folder; `get` also includes the
-current folder in `foreground.cwd`.
+current folder in `foreground.cwd`. On a core advertising `max.ports`, `get`
+JSON of a live terminal also lists `ports` (`[{port, address}]`): the TCP ports
+its program and the processes under it listen on, read at that moment; absent
+when none, and never on Windows.
 
 `read --lines 0` reads only the visible screen. History reads may scroll a
 full-screen app, then restore its view. While its status is `working`,

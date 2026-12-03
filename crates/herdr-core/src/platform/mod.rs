@@ -189,6 +189,29 @@ mod macos_session;
 #[cfg(target_os = "macos")]
 mod macos_shutdown;
 
+#[cfg(target_os = "linux")]
+mod linux_ports;
+#[cfg(target_os = "macos")]
+mod macos_ports;
+
+/// TCP sockets any of `pids` is listening on, as (port, bound address).
+/// Windows: none (not read there).
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_variables))]
+pub fn listening_tcp(pids: &[i32]) -> Vec<(u16, std::net::IpAddr)> {
+    #[cfg(target_os = "macos")]
+    {
+        pids.iter().flat_map(|&pid| macos_ports::listening(pid)).collect()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_ports::listening(pids)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Vec::new()
+    }
+}
+
 /// Whether this core's systemd user manager stays alive after the last logout,
 /// and the account an administrator can enable lingering for.
 pub fn logout_linger() -> (Option<bool>, Option<String>) {

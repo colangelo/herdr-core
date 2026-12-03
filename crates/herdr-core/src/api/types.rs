@@ -879,6 +879,23 @@ pub struct MachineListResult {
 }
 
 #[derive(Serialize, JsonSchema)]
+pub struct GetResult {
+    #[serde(flatten)]
+    pub terminal: Public,
+    /// TCP ports its program and the processes under it listen on now, by
+    /// port then address; absent when none (or on Windows, where it is not read).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Port>,
+}
+
+#[derive(Serialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Port {
+    pub port: u16,
+    /// The address it is bound to: `127.0.0.1`, `0.0.0.0` (every IPv4 one), `::`.
+    pub address: String,
+}
+
+#[derive(Serialize, JsonSchema)]
 pub struct RunResult {
     #[serde(flatten)]
     pub terminal: Public,
