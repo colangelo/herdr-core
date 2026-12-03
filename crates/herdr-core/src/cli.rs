@@ -31,6 +31,11 @@ struct Cli {
     /// JSON output even in a terminal.
     #[arg(long, global = true)]
     json: bool,
+    /// The hc session to reach, like HC_SESSION, which it overrides (reads the
+    /// same in sh, cmd and PowerShell). Before the command: some commands take
+    /// their own --session (a far machine's).
+    #[arg(long, value_name = "NAME")]
+    session: Option<String>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -170,6 +175,10 @@ pub fn main() -> i32 {
         Err(e) if !e.use_stderr() || !(piped || args.iter().any(|a| a == "--json")) => e.exit(),
         Err(e) => return fail(&RpcError::new("usage", usage_message(&e), "see `hc --help`"), true),
     };
+    if let Some(session) = &cli.session {
+        // SAFETY: no other thread runs yet; every path below and a core this starts read it.
+        unsafe { std::env::set_var("HC_SESSION", session) };
+    }
     // A template's trailing flags may include --json: parse them before choosing how to print.
     let (cmd, asked) = match cli.cmd {
         Some(Cmd::Run(p)) => match Paths::from_env().and_then(|paths| flags_after_task(&paths, p)) {

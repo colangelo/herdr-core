@@ -193,3 +193,15 @@ fn configured_shell_runs_its_arguments_and_leaves_explicit_programs_alone() {
         assert_eq!(s.err(&["run", "--bg"]).1["error"]["kind"], kind);
     }
 }
+
+#[test]
+fn the_session_flag_overrides_hc_session() {
+    let s = Session::new();
+    let (code, err) = s.err(&["--json", "--session", "a/b", "ls"]);
+    assert_ne!(code, 0);
+    assert!(err.to_string().contains("folder name"), "{err}");
+    s.json(&["--session", "other", "server", "start"]);
+    assert!(s.root.join("state/herdr-core/other").is_dir(), "the flag's session holds the core");
+    assert!(!s.socket().exists(), "HC_SESSION's core was not started");
+    s.hc(&["--session", "other", "server", "stop"]);
+}

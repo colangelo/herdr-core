@@ -54,7 +54,8 @@ More
 
 <t> is an address like t7 or t1b, or a name. In a terminal, attach, read, get,
 kill, rm, wait and interrupt pick one when it's left out.
-Options: --json (default when piped; run and read print text), -V --version,
+Options: --json (default when piped; run and read print text), --session <name>
+before the command (an isolated core, like HC_SESSION), -V --version,
 --licenses (what hc includes, and their licenses).
 Per command: hc <command> --help
 Settings: ~/.config/herdr-core/config.toml. notes = false: hc types nothing
