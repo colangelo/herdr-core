@@ -22,6 +22,8 @@ pub const FEATURES: &[&str] = &[
     "max.instance",
     // `terminal.attach` takes `passive_size`: a viewer that types but never sets the size.
     "max.passive_size",
+    // `terminal.attach` takes `untracked_input`: that viewer's typing is not reported as viewer input.
+    "max.untracked_input",
     // `terminal.get` reports the TCP ports a live terminal's processes listen on.
     "max.ports",
     // Terminal records report `viewer_input_ms`, `viewer_draft` and `viewer_draft_len` (typing through viewers); event `viewer_input`.
@@ -506,6 +508,7 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
     let req = crate::viewers::AttachRequest {
         observe: p.observe,
         passive_size: p.passive_size,
+        untracked_input: p.untracked_input,
         resize_notifications: p.resize_notifications,
         history: p.history,
         size: (p.cols, p.rows),
