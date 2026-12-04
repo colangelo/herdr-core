@@ -33,7 +33,6 @@ fn resize_drags_serialize_nothing_without_observers_and_only_latest_when_stalled
     let request = |observe, resize_notifications| AttachRequest {
         observe,
         passive_size: false,
-        untracked_input: false,
         resize_notifications,
         history: 0,
         size: (80, 24),
@@ -149,7 +148,6 @@ fn a_passive_size_viewer_types_but_never_sets_the_size() {
     let request = |passive_size, size| AttachRequest {
         observe: false,
         passive_size,
-        untracked_input: false,
         resize_notifications: true,
         history: 0,
         size,
@@ -260,7 +258,6 @@ fn viewer_typing_is_recorded_on_the_terminal_and_only_that_typing() {
     let request = |observe, passive_size| AttachRequest {
         observe,
         passive_size,
-        untracked_input: false,
         resize_notifications: false,
         history: 0,
         size: (80, 24),
@@ -282,11 +279,6 @@ fn viewer_typing_is_recorded_on_the_terminal_and_only_that_typing() {
     let channel = core.attach(&viewer, id, request(false, false)).unwrap();
     core.viewer_input(&viewer, channel, b"abc", true);
     assert_eq!(seen(&core), (None, false), "automatic input is not typing");
-
-    let herdr = Arc::new(Conn::default());
-    let own = core.attach(&herdr, id, AttachRequest { untracked_input: true, ..request(false, false) }).unwrap();
-    core.viewer_input(&herdr, own, b"/compact ", false);
-    assert_eq!(seen(&core), (None, false), "an untracked viewer's typing is not reported");
 
     core.viewer_input(&viewer, channel, b"abc", false);
     let (at, draft) = seen(&core);

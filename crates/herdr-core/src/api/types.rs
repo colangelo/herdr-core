@@ -423,11 +423,6 @@ pub struct AttachParams {
     #[arg(long, conflicts_with = "observe")]
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub passive_size: bool,
-    /// This viewer's typing is not reported as viewer input (`viewer_input_ms`, `viewer_draft`,
-    /// the `viewer_input` event): for a client that tracks its own typing, like herdr.
-    #[arg(skip)]
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub untracked_input: bool,
     /// Observer understands core-to-viewer RESIZE before replacement paints.
     #[arg(skip)]
     #[serde(default)]

@@ -129,8 +129,6 @@ pub struct Viewer {
     pub observe: bool,
     /// Types, but never sets the size or display facts (a hidden window must not resize the program).
     passive_size: bool,
-    /// Its typing is not reported as viewer input (a client that tracks its own, like herdr).
-    untracked_input: bool,
     resize_notifications: bool,
     repaint_pending: bool,
     size: (u16, u16),
@@ -166,8 +164,6 @@ pub struct AttachRequest {
     pub observe: bool,
     /// Types, but the terminal keeps the size the other viewers set.
     pub passive_size: bool,
-    /// Its typing never shows in `viewer_input_ms`, `viewer_draft` or the `viewer_input` event.
-    pub untracked_input: bool,
     pub resize_notifications: bool,
     pub history: usize,
     pub size: (u16, u16),
@@ -199,7 +195,6 @@ impl Core {
             channel,
             observe: req.observe,
             passive_size: req.passive_size,
-            untracked_input: req.untracked_input,
             resize_notifications: (req.observe || req.passive_size) && req.resize_notifications,
             repaint_pending: false,
             size: req.size,
@@ -422,10 +417,8 @@ impl Core {
             self.touch(&mut st, conn, channel, |_| {})
         };
         if let Some(id) = id {
-            let viewer = Self::viewer(&mut st, conn, channel).unwrap().1;
-            let untracked = viewer.untracked_input;
-            let (bytes, answered) = viewer.answers.input(bytes, automatic);
-            if !automatic && !untracked {
+            let (bytes, answered) = Self::viewer(&mut st, conn, channel).unwrap().1.answers.input(bytes, automatic);
+            if !automatic {
                 self.note_viewer_input(&mut st, id, &bytes);
             }
             let mut now = Vec::new();

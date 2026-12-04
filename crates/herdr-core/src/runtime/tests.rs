@@ -39,7 +39,6 @@ async fn image_streams_share_one_timer_task_and_keep_the_latest_deadline() {
             AttachRequest {
                 observe: false,
                 passive_size: false,
-                untracked_input: false,
                 resize_notifications: false,
                 history: 0,
                 size: (80, 24),
@@ -162,7 +161,6 @@ async fn handover_carries_held_replies_and_answers_including_final_holder_output
             AttachRequest {
                 observe: false,
                 passive_size: false,
-                untracked_input: false,
                 resize_notifications: false,
                 history: 0,
                 size: (80, 24),
@@ -257,7 +255,6 @@ async fn keys_pressed_during_a_paste_follow_its_submit() {
             AttachRequest {
                 observe: false,
                 passive_size: false,
-                untracked_input: false,
                 resize_notifications: false,
                 history: 0,
                 size: (80, 24),
@@ -314,7 +311,6 @@ async fn a_replacement_program_closes_the_viewers_a_failed_try_left_attached() {
     let request = AttachRequest {
         observe: false,
         passive_size: false,
-        untracked_input: false,
         resize_notifications: false,
         history: 0,
         size: (80, 24),
@@ -406,7 +402,6 @@ async fn held_keys_are_not_flushed_into_a_replaced_program() {
     let request = AttachRequest {
         observe: false,
         passive_size: false,
-        untracked_input: false,
         resize_notifications: false,
         history: 0,
         size: (80, 24),
