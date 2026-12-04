@@ -2946,6 +2946,15 @@
             "description": "The terminal: `t7`, a name, or `machine/t7`.",
             "type": "string"
           }
+        },
+        {
+          "description": "This viewer's typing is not reported as viewer input (`viewer_input_ms`, `viewer_draft`,\nthe `viewer_input` event): for a client that tracks its own typing, like herdr.",
+          "name": "untracked_input",
+          "required": false,
+          "schema": {
+            "description": "This viewer's typing is not reported as viewer input (`viewer_input_ms`, `viewer_draft`,\nthe `viewer_input` event): for a client that tracks its own typing, like herdr.",
+            "type": "boolean"
+          }
         }
       ],
       "result": {
