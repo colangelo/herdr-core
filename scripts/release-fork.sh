@@ -50,7 +50,7 @@ step "2/5 build hc $version"
 # libghostty-vt needs zig 0.16 exactly; Homebrew's keg-only zig@0.16 when present.
 zig=${ZIG:-}
 [[ -n $zig || ! -x /opt/homebrew/opt/zig@0.16/bin/zig ]] || zig=/opt/homebrew/opt/zig@0.16/bin/zig
-build=(env CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-6}" ${zig:+ZIG="$zig"} cargo build --release --locked -p herdr-core)
+build=(env ${zig:+ZIG="$zig"} cargo build --release --locked -p herdr-core)
 if [[ -n ${HC_HEAVY-1} ]] && command -v m4m-heavy >/dev/null; then
   build=(m4m-heavy --repo herdr-core -- "${build[@]}")
 fi

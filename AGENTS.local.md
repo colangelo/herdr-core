@@ -54,7 +54,7 @@ https://gitea.cat-bluegill.ts.net/AC-forks/herdr-max/issues/334.
 ## Building on m4m
 
 - Heavy cargo only through the Mac's heavy-job queue:
-  `m4m-heavy --repo herdr-core -- env CARGO_BUILD_JOBS=6 NEXTEST_TEST_THREADS=6 ZIG=/opt/homebrew/opt/zig@0.16/bin/zig <cmd>`
+  `m4m-heavy --repo herdr-core -- env ZIG=/opt/homebrew/opt/zig@0.16/bin/zig <cmd>` (m4m-heavy sets the thread budget per slot)
   (`--read-only` for lint, docs and dry runs: no slot).
 - One target dir: `target` is a symlink to `target.noindex` (Syncthing and Spotlight skip
   `*.noindex`). After a big build run `~/.local/state/herdr-land/trim-target.sh` on it.
