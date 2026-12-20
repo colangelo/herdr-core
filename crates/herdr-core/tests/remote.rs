@@ -423,7 +423,15 @@ fn a_failed_remote_launch_preserves_a_concurrent_and_then_established_grant() {
     let mut command = s.cmd();
     command.env("HC_TERMINAL_ID", &parent).args(["--json", "run", "--on", "rohan", "--no-notify", "sh", "-c", &probe]);
     let foreground = std::thread::spawn(move || command.output().unwrap());
-    wait_until("remote child started", || !addresses(&rohan.json(&["ls"])).is_empty());
+    // A cold remote start can outlast `wait_until` in a loaded parallel run;
+    // a run that fails early ends the wait with its own error.
+    wait_until_for("remote child started", std::time::Duration::from_secs(60), || {
+        foreground.is_finished() || !addresses(&rohan.json(&["ls"])).is_empty()
+    });
+    if foreground.is_finished() {
+        let out = foreground.join().unwrap();
+        panic!("the remote run ended before its child started: {}", String::from_utf8_lossy(&out.stderr));
+    }
     for pending in [true, false] {
         let failed = s
             .cmd()

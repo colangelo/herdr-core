@@ -10,6 +10,32 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+const IDENTIFIER: &str = env!("HC_MACOS_IDENTIFIER");
+const REQUIREMENT: &str = concat!(
+    "identifier \"",
+    env!("HC_MACOS_IDENTIFIER"),
+    "\" and anchor apple generic and certificate leaf[subject.OU] = \"",
+    env!("HC_MACOS_TEAM"),
+    "\""
+);
+const DESIGNATED: &str = concat!(
+    "designated => identifier \"",
+    env!("HC_MACOS_IDENTIFIER"),
+    "\" and anchor apple generic and certificate leaf[subject.OU] = \"",
+    env!("HC_MACOS_TEAM"),
+    "\""
+);
+
+#[test]
+fn identity_is_one_set_of_values() {
+    // install.sh runs alone (curl | sh), so it carries its own copy.
+    let install = std::fs::read_to_string(format!("{ROOT}/distribution/install.sh")).unwrap();
+    assert!(install.contains(&format!("-R '={REQUIREMENT}'")), "install.sh names another identity");
+    let plist = include_str!("../../../distribution/macos-Info.plist");
+    for placeholder in ["<string>@IDENTIFIER@</string>", "<key>CFBundleDisplayName</key><string>@NAME@</string>"] {
+        assert!(plist.contains(placeholder), "{placeholder}");
+    }
+}
 
 #[test]
 fn calendar_and_reminder_descriptions_cover_macos_13_and_14() {
@@ -58,8 +84,26 @@ fn script(s: &Scratch, name: &str, args: impl IntoIterator<Item = impl AsRef<OsS
         .env("PATH", format!("{}:{}", s.root.join("tools").display(), std::env::var("PATH").unwrap()))
         .env("CALLS", s.root.join("calls"))
         .env_remove("APPLE_CERTIFICATE_P12")
-        .env_remove("APPLE_CERTIFICATE_PASSWORD");
+        .env_remove("APPLE_CERTIFICATE_PASSWORD")
+        .env_remove("HC_SIGN_IDENTITY");
     cmd
+}
+
+#[test]
+fn mac_sign_uses_a_keychain_identity_with_the_designated_requirement() {
+    let s = Scratch::new();
+    stub(&s, "codesign", "exit 0");
+    std::fs::create_dir_all(s.root.join("herdr-core/Contents/MacOS")).unwrap();
+    let out = script(&s, "mac-sign", [s.root.join("herdr-core")]).env("HC_SIGN_IDENTITY", "Test ID").output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let calls = std::fs::read_to_string(s.root.join("calls")).unwrap();
+    let signs: Vec<_> = calls.lines().filter(|line| line.starts_with("codesign --force")).collect();
+    assert_eq!(signs.len(), 2, "{calls}");
+    for sign in signs {
+        for option in ["--timestamp", "--options runtime", "--sign Test ID", &format!("-r ={DESIGNATED}")] {
+            assert!(sign.contains(option), "{option}: {sign}");
+        }
+    }
 }
 
 #[test]
@@ -72,7 +116,8 @@ fn mac_sign_uses_runtime_and_entitlements_even_for_ad_hoc_builds() {
     let calls = std::fs::read_to_string(s.root.join("calls")).unwrap();
     assert!(calls.contains("--options runtime"), "{calls}");
     assert!(calls.contains("--entitlements ") && calls.contains("macos-entitlements.plist"), "{calls}");
-    assert!(calls.contains("--identifier dev.herdr.core"), "{calls}");
+    assert!(calls.contains(&format!("--identifier {IDENTIFIER}")), "{calls}");
+    assert!(!calls.contains("-r "), "ad-hoc signatures keep their own requirement: {calls}");
     assert!(calls.contains("--verify --strict"), "{calls}");
     let lines: Vec<_> = calls.lines().collect();
     assert!(lines[0].ends_with("/Contents/MacOS/herdr-core"), "nested executable first: {calls}");
@@ -109,6 +154,12 @@ fn release_archive_binaries_verify_independently() {
     assert!(Command::new("tar").arg("-xzf").arg(archive).arg("-C").arg(&extracted).status().unwrap().success());
     let standalone = s.root.join("bare-herdr-core");
     std::fs::rename(extracted.join("herdr-core"), &standalone).unwrap();
+    // The icon Privacy & Security draws, sealed by the bundle's signature.
+    assert!(extracted.join("Herdr Core.app/Contents/Resources/AppIcon.icns").is_file());
+    assert!(extracted.join("Herdr Core.app/Contents/Resources/Assets.car").is_file());
+    let plist = std::fs::read_to_string(extracted.join("Herdr Core.app/Contents/Info.plist")).unwrap();
+    assert!(plist.contains("<key>CFBundleIconFile</key><string>AppIcon</string>"), "{plist}");
+    assert!(plist.contains("<key>CFBundleIconName</key><string>AppIcon</string>"), "{plist}");
     for path in [extracted.join("Herdr Core.app"), standalone] {
         let out = Command::new("codesign")
             .args(["--verify", "--strict"])
@@ -152,11 +203,11 @@ fn production_signing_covers_both_release_targets() {
         let signs: Vec<_> = calls.lines().filter(|line| line.starts_with("codesign --force")).collect();
         assert_eq!(signs.len(), if bundle { 2 } else { 1 }, "{calls}");
         for sign in signs {
-            for option in
-                ["--timestamp", "--options runtime", "--entitlements", "--identifier dev.herdr.core", "--sign ABCDEF"]
-            {
+            for option in ["--timestamp", "--options runtime", "--entitlements", "--sign ABCDEF"] {
                 assert!(sign.contains(option), "{sign}");
             }
+            assert!(sign.contains(&format!("--identifier {IDENTIFIER}")), "{sign}");
+            assert!(sign.contains(&format!("-r ={DESIGNATED}")), "{sign}");
         }
         assert!(calls.contains("codesign --verify --strict"), "{calls}");
         assert!(calls.contains("security delete-keychain"), "{calls}");

@@ -164,7 +164,13 @@ fn parse_rgb(body: &[u8]) -> Option<String> {
     Some(format!("#{:02x}{:02x}{:02x}", byte(r)?, byte(g)?, byte(b)?))
 }
 
-pub fn run(paths: &Paths, terminal: &str, observe: bool, history: usize) -> Result<String, RpcError> {
+pub fn run(
+    paths: &Paths,
+    terminal: &str,
+    observe: bool,
+    passive_size: bool,
+    history: usize,
+) -> Result<String, RpcError> {
     use std::io::IsTerminal;
     let detach_key = crate::config::load(&paths.config)?.detach_key()?;
     let tty = std::io::stdin().is_terminal();
@@ -199,7 +205,19 @@ pub fn run(paths: &Paths, terminal: &str, observe: bool, history: usize) -> Resu
     (&stream)
         .write_all(b"{\"jsonrpc\":\"2.0\",\"id\":0,\"method\":\"hello\",\"params\":{\"framed\":true}}\n")
         .map_err(lost)?;
-    reader.read_line(&mut String::new()).map_err(lost)?;
+    let mut hello = String::new();
+    reader.read_line(&mut hello).map_err(lost)?;
+    if passive_size {
+        // An older core would ignore it and size the terminal to this window.
+        let hello: Value = serde_json::from_str(&hello).unwrap_or_default();
+        if !hello["result"]["features"].as_array().into_iter().flatten().any(|f| f == "max.passive_size") {
+            return Err(RpcError::new(
+                "needs_update",
+                "this core is older and can't attach without sizing the terminal",
+                "restart it with `hc server restart` to run the installed version, or update hc",
+            ));
+        }
+    }
     let writer = Arc::new(Mutex::new(stream));
     let send = {
         let writer = writer.clone();
@@ -210,7 +228,10 @@ pub fn run(paths: &Paths, terminal: &str, observe: bool, history: usize) -> Resu
 
     let (cols, rows) = window_size();
     let caller = crate::client::terminal_id();
-    let params = json!({"terminal": terminal, "observe": observe, "history": history, "cols": cols, "rows": rows, "display": facts, "caller": caller});
+    let mut params = json!({"terminal": terminal, "observe": observe, "history": history, "cols": cols, "rows": rows, "display": facts, "caller": caller});
+    if passive_size {
+        params["passive_size"] = true.into();
+    }
     let req = json!({"jsonrpc": "2.0", "id": 1, "method": "terminal.attach", "params": params});
     send(0, wire::DATA, req.to_string().as_bytes());
     let mut early_frames = Vec::new();

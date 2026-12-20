@@ -29,10 +29,108 @@ pub struct Display {
     pub cell: Option<[u32; 2]>,
 }
 
+/// Typing after this long without any counts as new activity (an event).
+const VIEWER_PAUSE_MS: u64 = 2000;
+
+/// What a person typing through viewers has left on a terminal (memory only).
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct ViewerInput {
+    /// Unix ms of the last typed chunk; None if nobody typed since the core started.
+    pub at_ms: Option<u64>,
+    /// Best guess: text typed and not yet sent, cleared, or cancelled.
+    pub draft: bool,
+    /// Characters typed into the current draft (backspace takes one back); never the text.
+    pub draft_len: u32,
+    esc: Scan,
+    paste: bool,
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+enum Scan {
+    #[default]
+    Ground,
+    /// After ESC.
+    Escape,
+    /// After ESC O or another introducer taking one more byte.
+    One,
+    /// In a CSI: the number so far, and whether the parameters are only that number.
+    Csi(u32, bool),
+}
+
+impl ViewerInput {
+    /// A text byte: one more character unless it continues a UTF-8 one.
+    fn text(&mut self, b: u8) {
+        self.draft = true;
+        if b & 0xc0 != 0x80 {
+            self.draft_len = self.draft_len.saturating_add(1);
+        }
+    }
+
+    /// Fold typed bytes in order. Text sets the draft; enter, ctrl-c, ctrl-u and ctrl-d clear it;
+    /// backspace takes one character back (clearing it at zero);
+    /// escape sequences leave it, except that text inside a bracketed paste counts.
+    pub fn scan(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.esc = match self.esc {
+                Scan::Ground => match b {
+                    0x1b => Scan::Escape,
+                    _ if self.paste => {
+                        self.text(b);
+                        Scan::Ground
+                    }
+                    b'\r' | b'\n' | 0x03 | 0x04 | 0x15 => {
+                        self.draft = false;
+                        self.draft_len = 0;
+                        Scan::Ground
+                    }
+                    0x08 | 0x7f => {
+                        self.draft_len = self.draft_len.saturating_sub(1);
+                        if self.draft_len == 0 {
+                            self.draft = false;
+                        }
+                        Scan::Ground
+                    }
+                    0x00..=0x1f => Scan::Ground,
+                    _ => {
+                        self.text(b);
+                        Scan::Ground
+                    }
+                },
+                Scan::Escape => match b {
+                    b'[' => Scan::Csi(0, true),
+                    0x1b => Scan::Escape,
+                    _ => Scan::One,
+                },
+                // The byte after ESC (or ESC O) is part of the sequence; skip it.
+                Scan::One => Scan::Ground,
+                Scan::Csi(n, only) => match b {
+                    b'0'..=b'9' => Scan::Csi(n.saturating_mul(10).saturating_add((b - b'0') as u32), only),
+                    0x20..=0x3f => Scan::Csi(n, false),
+                    0x40..=0x7e => {
+                        if b == b'~' && only {
+                            match n {
+                                200 => self.paste = true,
+                                201 => self.paste = false,
+                                _ => {}
+                            }
+                        }
+                        Scan::Ground
+                    }
+                    _ => Scan::Ground,
+                },
+            };
+        }
+    }
+}
+
 pub struct Viewer {
     pub conn: Arc<Conn>,
     pub channel: u32,
     pub observe: bool,
+    /// Types, but never sets the size or display facts (a hidden window must not resize the program).
+    passive_size: bool,
+    /// Its typing is not reported as viewer input (a client that tracks its own, like herdr).
+    untracked_input: bool,
     resize_notifications: bool,
     repaint_pending: bool,
     size: (u16, u16),
@@ -42,6 +140,13 @@ pub struct Viewer {
     /// An unfinished sequence exceeded continuation tracking; skip its tail.
     pub(crate) recovering: bool,
     answers: crate::relay::Answers,
+}
+
+impl Viewer {
+    /// Whether it can be the viewer whose size and display facts count.
+    fn leads(&self) -> bool {
+        !self.observe && !self.passive_size
+    }
 }
 
 impl Display {
@@ -59,11 +164,17 @@ fn rgb(hex: &Option<String>) -> Option<Rgb> {
 
 pub struct AttachRequest {
     pub observe: bool,
+    /// Types, but the terminal keeps the size the other viewers set.
+    pub passive_size: bool,
+    /// Its typing never shows in `viewer_input_ms`, `viewer_draft` or the `viewer_input` event.
+    pub untracked_input: bool,
     pub resize_notifications: bool,
     pub history: usize,
     pub size: (u16, u16),
     pub display: Display,
     pub resumed: bool,
+    /// Only to that program. A program's end closes its viewers, so a stream never spans two.
+    pub if_instance: Option<String>,
 }
 
 impl Core {
@@ -72,6 +183,7 @@ impl Core {
         let mut st = self.lock();
         if let Some(t) = st.reg.terminals.get(&id) {
             t.check_program()?;
+            t.check_instance(req.if_instance.as_deref())?;
         }
         if !st.screens.contains_key(&id) {
             return Err(RpcError::new(
@@ -86,7 +198,9 @@ impl Core {
             conn: conn.clone(),
             channel,
             observe: req.observe,
-            resize_notifications: req.observe && req.resize_notifications,
+            passive_size: req.passive_size,
+            untracked_input: req.untracked_input,
+            resize_notifications: (req.observe || req.passive_size) && req.resize_notifications,
             repaint_pending: false,
             size: req.size,
             active_at: (!req.resumed).then(Instant::now),
@@ -94,14 +208,14 @@ impl Core {
             recovering,
             answers: Default::default(),
         });
-        if !req.observe {
+        if !req.observe && !req.passive_size {
             self.apply_size(&mut st, id);
         }
         let paint = first_paint(&st, id, req.history);
         st.viewers.get_mut(&id).unwrap().last_mut().unwrap().repaint_pending = false;
         conn.with(|out| {
             out.open_paused(channel);
-            if req.observe && req.resize_notifications {
+            if (req.observe || req.passive_size) && req.resize_notifications {
                 let t = &st.reg.terminals[&id];
                 let size = [t.cols.to_le_bytes(), t.rows.to_le_bytes()].concat();
                 out.resize(channel, &size);
@@ -294,7 +408,9 @@ impl Core {
             return None;
         }
         v.active_at = Some(Instant::now());
-        self.apply_size(st, id);
+        if !v.passive_size {
+            self.apply_size(st, id);
+        }
         Some(id)
     }
 
@@ -306,7 +422,12 @@ impl Core {
             self.touch(&mut st, conn, channel, |_| {})
         };
         if let Some(id) = id {
-            let (bytes, answered) = Self::viewer(&mut st, conn, channel).unwrap().1.answers.input(bytes, automatic);
+            let viewer = Self::viewer(&mut st, conn, channel).unwrap().1;
+            let untracked = viewer.untracked_input;
+            let (bytes, answered) = viewer.answers.input(bytes, automatic);
+            if !automatic && !untracked {
+                self.note_viewer_input(&mut st, id, &bytes);
+            }
             let mut now = Vec::new();
             let mut from = 0;
             let viewer = Some((conn, channel));
@@ -325,6 +446,26 @@ impl Core {
         }
     }
 
+    /// A person typed through a viewer: remember when, and whether a draft is likely pending.
+    /// Kept in memory only; core's own sends never change it. Events mark a changed draft,
+    /// or typing that resumes after a pause, never each keystroke.
+    fn note_viewer_input(&self, st: &mut State, id: u32, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let now = crate::runtime::now_ms();
+        let Some(t) = st.reg.terminals.get_mut(&id) else { return };
+        let v = &mut t.viewer_input;
+        let (was, last) = (v.draft, v.at_ms);
+        v.scan(bytes);
+        v.at_ms = Some(now);
+        let (draft, len, resumed) =
+            (v.draft, v.draft_len, last.is_none_or(|at| now.saturating_sub(at) > VIEWER_PAUSE_MS));
+        if draft != was || resumed {
+            self.emit(st, "viewer_input", id, serde_json::json!({"draft": draft, "draft_len": len, "at_ms": now}));
+        }
+    }
+
     pub fn viewer_resize(&self, conn: &Arc<Conn>, channel: u32, cols: u16, rows: u16) {
         let mut st = self.lock();
         self.touch(&mut st, conn, channel, |v| v.size = (cols, rows));
@@ -339,7 +480,7 @@ impl Core {
         v.display.cell = display.cell.or(v.display.cell);
         let display = st.viewers[&id]
             .iter()
-            .filter(|v| !v.observe)
+            .filter(|v| v.leads())
             .max_by_key(|v| v.active_at)
             .filter(|v| Arc::ptr_eq(&v.conn, conn) && v.channel == channel)
             .map(|v| v.display.clone());
@@ -373,7 +514,7 @@ impl Core {
             let mut typing_left = false;
             vs.retain(|v| {
                 let leaves = Arc::ptr_eq(&v.conn, conn) && channel.is_none_or(|c| c == v.channel);
-                typing_left |= leaves && !v.observe;
+                typing_left |= leaves && v.leads();
                 !leaves
             });
             if typing_left {
@@ -389,7 +530,7 @@ impl Core {
     /// The most recently active typing viewer sets size and display facts;
     /// with none, the terminal runs headless.
     fn apply_size(&self, st: &mut State, id: u32) {
-        let leader = st.viewers.get(&id).and_then(|vs| vs.iter().filter(|v| !v.observe).max_by_key(|v| v.active_at));
+        let leader = st.viewers.get(&id).and_then(|vs| vs.iter().filter(|v| v.leads()).max_by_key(|v| v.active_at));
         let (cols, rows) = leader.map_or_else(|| self.headless(), |v| v.size);
         let display = leader.map(|v| v.display.clone());
         if !st.screens.contains_key(&id) {

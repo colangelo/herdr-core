@@ -112,3 +112,14 @@ release-publish version:
     git tag v{{version}}
     git push origin v{{version}}
     @echo "v{{version}} tagged: the release workflow builds and publishes it"
+
+# herdr-max fork: bare `just` lists the recipes (house rule).
+[default]
+list:
+    @just --list
+
+# herdr-max fork: build, sign and check a release on this Mac (it takes the heavy lock itself).
+# `just release --publish` also uploads it and moves the release list; only with ac's go.
+[unix]
+release *args:
+    bash scripts/release-fork.sh {{args}}

@@ -130,6 +130,20 @@ impl Line {
         sink: Option<(Sink, bool)>,
         deadline: Duration,
     ) -> Result<Value, RpcError> {
+        if !params["if_instance"].is_null() {
+            // A far core of the build before the format check takes any string and echoes it.
+            crate::terminals::valid_instance(Some(params["if_instance"].as_str().unwrap_or_default()))?;
+            // An older core would ignore the check and act anyway.
+            if !self.features.iter().any(|f| f == "max.instance") {
+                let message = format!("{machine}'s hc is older and can't check a terminal's instance");
+                return Err(RpcError::new("needs_update", message, format!("hc machine update {machine}")));
+            }
+        }
+        // An older core would ignore it and size the terminal to this viewer.
+        if params["passive_size"] == true && !self.features.iter().any(|f| f == "max.passive_size") {
+            let message = format!("{machine}'s hc is older and can't attach without sizing the terminal");
+            return Err(RpcError::new("needs_update", message, format!("hc machine update {machine}")));
+        }
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
         // Too big for one frame would end the whole line: refuse just this call.
@@ -620,6 +634,11 @@ fn apply(record: &mut Value, kind: &str, data: &Value) {
         "labels" => set(record, &["labels"]),
         "keep" => set(record, &["keep"]),
         "size" => set(record, &["cols", "rows"]),
+        "viewer_input" => {
+            record["viewer_input_ms"] = data["at_ms"].clone();
+            record["viewer_draft"] = data["draft"].clone();
+            record["viewer_draft_len"] = data["draft_len"].clone();
+        }
         "foreground" => record["foreground"] = data.clone(),
         _ => {}
     }

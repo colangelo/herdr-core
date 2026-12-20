@@ -306,6 +306,268 @@
         ],
         "type": "object"
       },
+      "GetResult": {
+        "properties": {
+          "address": {
+            "description": "`t7`: this terminal forever on this core.",
+            "type": "string"
+          },
+          "argv": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "cols": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "created_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "die_with_parent": {
+            "default": false,
+            "type": "boolean"
+          },
+          "exit_code": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "finished_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "first_message": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FirstMessage"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A template first message that was not sent; retained for later inspection."
+          },
+          "foreground": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Foreground"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What runs in it right now and where (null once it has finished)."
+          },
+          "identity": {
+            "default": "",
+            "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
+            "type": "string"
+          },
+          "instance": {
+            "description": "Which program it runs (or ran last): random, made at spawn, kept by its\nholder across core restarts, new when `keep` replaces the program. Give it\nas `if_instance` to act only on that program.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "keep": {
+            "default": false,
+            "description": "Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.",
+            "type": "boolean"
+          },
+          "labels": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "notify": {
+            "default": false,
+            "description": "Its parent gets notes about it (see `--no-notify`).",
+            "type": "boolean"
+          },
+          "parent": {
+            "default": null,
+            "description": "The terminal that started it (`t3`), set once at start.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "paste_gap_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pid": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ports": {
+            "description": "TCP ports its program and the processes under it listen on now, by\nport then address; absent when none (or on Windows, where it is not read).",
+            "items": {
+              "$ref": "#/components/schemas/Port"
+            },
+            "type": "array"
+          },
+          "reason": {
+            "description": "Why its program ended or is pending (`spawn_pending` means its initial\nspawn timed out, but the holder may still be starting it):\nexited, killed, server_stop, host_shutdown (Windows\nis ending the session, including logout), signaled (a kept program\ndied by signal without an exit code), holder_lost (its holder\ndied), stopped_by_restart (nothing ran it any more after a restart).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "records": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Status"
+            },
+            "description": "Other 7501 records by id (programs reporting on several things).",
+            "type": "object"
+          },
+          "reported": {
+            "default": false,
+            "description": "Whether the program ever sent a 7501 report.",
+            "type": "boolean"
+          },
+          "rm": {
+            "default": false,
+            "description": "Removed right after it exits (once a waiting parent has the exit code).",
+            "type": "boolean"
+          },
+          "rows": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "screen": {
+            "description": "\"exact\", or \"inexact\" after a core crash (older history may be missing).",
+            "type": "string"
+          },
+          "signal": {
+            "format": "int32",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "\"live\" or \"finished\".",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Status"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "description": "The program's own word for what it's doing (OSC 7501 root record);\nnull if it never said, or after it exited."
+          },
+          "status_ms": {
+            "default": null,
+            "description": "When that word last changed, ms since the epoch; null if it never said.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stop": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submit": {
+            "description": "Template overrides: the key that submits a message, the stop key, the pause\nbetween paste and submit.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "template": {
+            "default": null,
+            "description": "The template that started it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "default": "",
+            "type": "string"
+          },
+          "turn": {
+            "default": 0,
+            "description": "Goes up each time the status leaves `working`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_draft": {
+            "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+            "type": "boolean"
+          },
+          "viewer_draft_len": {
+            "description": "Characters in that draft (backspace takes one back; the clears above reset it), never the text. Present with `viewer_input_ms`; in a `viewer_input` event as `draft_len`, as of that event.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_input_ms": {
+            "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "address",
+          "labels",
+          "argv",
+          "cwd",
+          "state",
+          "created_ms",
+          "screen",
+          "cols",
+          "rows",
+          "ports"
+        ],
+        "type": "object"
+      },
       "HelloResult": {
         "properties": {
           "core": {
@@ -687,6 +949,25 @@
         ],
         "type": "object"
       },
+      "Port": {
+        "properties": {
+          "address": {
+            "description": "The address it is bound to: `127.0.0.1`, `0.0.0.0` (every IPv4 one), `::`.",
+            "type": "string"
+          },
+          "port": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "port",
+          "address"
+        ],
+        "type": "object"
+      },
       "PutBeginResult": {
         "properties": {
           "transfer": {
@@ -842,6 +1123,13 @@
             "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
             "type": "string"
           },
+          "instance": {
+            "description": "Which program it runs (or ran last): random, made at spawn, kept by its\nholder across core restarts, new when `keep` replaces the program. Give it\nas `if_instance` to act only on that program.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keep": {
             "default": false,
             "description": "Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.",
@@ -990,6 +1278,22 @@
           "turn": {
             "default": 0,
             "description": "Goes up each time the status leaves `working`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_draft": {
+            "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+            "type": "boolean"
+          },
+          "viewer_draft_len": {
+            "description": "Characters in that draft (backspace takes one back; the clears above reset it), never the text. Present with `viewer_input_ms`; in a `viewer_input` event as `draft_len`, as of that event.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_input_ms": {
+            "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -1155,6 +1459,13 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "ssh_agent_link": {
+            "description": "With `stable_ssh_agent` on (Unix): the symlink programs get as\nSSH_AUTH_SOCK. Repoint it to change the agent new programs reach; absent when off.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "uptime_ms": {
             "format": "uint64",
@@ -1330,6 +1641,13 @@
             "description": "Which terminal the program believes it runs in (TERM_PROGRAM and\nversion), fixed at start; XTVERSION answers with it.",
             "type": "string"
           },
+          "instance": {
+            "description": "Which program it runs (or ran last): random, made at spawn, kept by its\nholder across core restarts, new when `keep` replaces the program. Give it\nas `if_instance` to act only on that program.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "keep": {
             "default": false,
             "description": "Recover a lost terminal in place using its OSC 7577 resume command or a shell. Ordinary exits and kills are final.",
@@ -1471,6 +1789,22 @@
           "turn": {
             "default": 0,
             "description": "Goes up each time the status leaves `working`.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_draft": {
+            "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+            "type": "boolean"
+          },
+          "viewer_draft_len": {
+            "description": "Characters in that draft (backspace takes one back; the clears above reset it), never the text. Present with `viewer_input_ms`; in a `viewer_input` event as `draft_len`, as of that event.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "viewer_input_ms": {
+            "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
@@ -2061,7 +2395,7 @@
       }
     },
     {
-      "description": "One terminal's facts, live or finished.",
+      "description": "One terminal's facts, live or finished; a live one's also the TCP ports its program's processes listen on.",
       "errors": [
         {
           "code": -32000,
@@ -2106,7 +2440,7 @@
       "result": {
         "name": "result",
         "schema": {
-          "$ref": "#/components/schemas/Terminal"
+          "$ref": "#/components/schemas/GetResult"
         }
       }
     },
@@ -2133,6 +2467,20 @@
             "kind": "unavailable"
           },
           "message": "unavailable"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.kill",
@@ -2144,6 +2492,18 @@
           "required": false,
           "schema": {
             "description": "Who is calling; a parent looking at its child has seen its news.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
@@ -2446,6 +2806,20 @@
             "kind": "needs_framed"
           },
           "message": "needs_framed"
+        },
+        {
+          "code": -32602,
+          "data": {
+            "kind": "invalid_params"
+          },
+          "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.attach",
@@ -2504,12 +2878,33 @@
           }
         },
         {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
           "description": "Watch only: never type or resize.",
           "name": "observe",
           "required": false,
           "schema": {
             "default": false,
             "description": "Watch only: never type or resize.",
+            "type": "boolean"
+          }
+        },
+        {
+          "description": "Type, but never set the size: the terminal keeps the size other viewers set.",
+          "name": "passive_size",
+          "required": false,
+          "schema": {
+            "description": "Type, but never set the size: the terminal keeps the size other viewers set.",
             "type": "boolean"
           }
         },
@@ -2550,6 +2945,15 @@
           "schema": {
             "description": "The terminal: `t7`, a name, or `machine/t7`.",
             "type": "string"
+          }
+        },
+        {
+          "description": "This viewer's typing is not reported as viewer input (`viewer_input_ms`, `viewer_draft`,\nthe `viewer_input` event): for a client that tracks its own typing, like herdr.",
+          "name": "untracked_input",
+          "required": false,
+          "schema": {
+            "description": "This viewer's typing is not reported as viewer input (`viewer_input_ms`, `viewer_draft`,\nthe `viewer_input` event): for a client that tracks its own typing, like herdr.",
+            "type": "boolean"
           }
         }
       ],
@@ -2625,6 +3029,13 @@
             "kind": "cancelled"
           },
           "message": "cancelled"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.send",
@@ -2666,6 +3077,18 @@
               }
             ],
             "description": "Only type if the status is exactly this."
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         {
@@ -2876,6 +3299,13 @@
             "kind": "invalid_params"
           },
           "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.keys",
@@ -2885,6 +3315,18 @@
           "name": "caller",
           "required": false,
           "schema": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
             "type": [
               "string",
               "null"
@@ -2957,11 +3399,30 @@
             "kind": "invalid_params"
           },
           "message": "invalid_params"
+        },
+        {
+          "code": -32000,
+          "data": {
+            "kind": "instance_mismatch"
+          },
+          "message": "instance_mismatch"
         }
       ],
       "name": "terminal.interrupt",
       "paramStructure": "by-name",
       "params": [
+        {
+          "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+          "name": "if_instance",
+          "required": false,
+          "schema": {
+            "description": "Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
         {
           "description": "The terminal: `t7`, a name, or `machine/t7`.",
           "name": "terminal",

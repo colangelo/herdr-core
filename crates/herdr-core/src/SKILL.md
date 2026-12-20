@@ -69,7 +69,18 @@ hc interrupt review                # stop its current turn, not the process
 In human-readable output, `ls` shows the `where` label or the current folder;
 `get` shows the full current folder. Both fall back to the launch folder when
 it is unknown. JSON keeps `cwd` as the launch folder; `get` also includes the
-current folder in `foreground.cwd`.
+current folder in `foreground.cwd`. On a core advertising `max.ports`, `get`
+JSON of a live terminal also lists `ports` (`[{port, address}]`): the TCP ports
+its program and the processes under it listen on, read at that moment; absent
+when none, and never on Windows.
+
+On a core advertising `max.viewer_input`, a terminal record (`get`, `ls`, events)
+carries `viewer_input_ms` (unix ms of the last typing through a viewer) and
+`viewer_draft` (best guess that typed text is still unsent) once someone has typed
+after the core started; both are absent before, and are not saved. Messages sent
+with `send` or `keys` never change them. Check them before typing into a terminal a
+person may be using: if `viewer_draft` is true or `viewer_input_ms` is recent, queue
+or refuse your message. The `viewer_input` event reports changes.
 
 `read --lines 0` reads only the visible screen. History reads may scroll a
 full-screen app, then restore its view. While its status is `working`,
@@ -304,6 +315,17 @@ paths start at your current folder. Prefer explicit paths for remote work.
   that saves nothing starts blank. Streams end on loss; reattach after the
   restarted event. Pending input/attach may be unavailable: retry after recovery.
   A resume update or clear sent while the core was down for more than a minute is missed. The program's next report fixes it.
+- Each program a terminal runs has an `instance` (in `run`, `get`, `ls`, attach
+  and events): it stays through core restarts and changes when a kept terminal
+  starts its replacement program. To act only on the program you saw, pass it:
+  `hc send <t> <text> --if-instance <i>` (also `keys`, `interrupt` and `kill`; API: `if_instance`
+  on `terminal.send`, `terminal.keys`, `terminal.interrupt`, `terminal.kill`, `terminal.attach`).
+  Give it exactly as reported (32 lowercase hex characters), or the call is `invalid_params`.
+  Another program there means `instance_mismatch` and nothing typed or killed; a send whose
+  program changes mid-way stops typing. The instance changes only when core spawns the
+  program: one swapped inside a shell (`exec`) keeps it. To detect that, also check
+  `hc get <t>` (status) or the turn. Cores advertising `max.instance` check it;
+  a machine whose core doesn't refuses the call with `needs_update`.
 - Once work is accepted: `hc kill <t>`, then `hc rm <t>`. Only clean up
   terminals you started; `hc ls` includes your user's other live work.
 - `hc update` also restarts an older running core when the installed binary

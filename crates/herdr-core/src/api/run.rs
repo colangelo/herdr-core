@@ -110,7 +110,7 @@ pub(super) async fn start(
     // A caller on another machine has no folder here: home, then.
     let from_afar = p.caller.as_deref().is_some_and(|c| c.contains('/'));
     let cwd = crate::exec::folder(p.cwd.as_deref(), from_afar);
-    let env = child_env(crate::platform::program_env().await, p.env.clone());
+    let env = child_env(core.program_env().await, p.env.clone());
     let identity = terminal_identity(&env);
     // Set once, at start: an explicit parent, else the calling terminal.
     let parent = match (&p.parent, &p.caller) {
@@ -167,9 +167,11 @@ pub(super) async fn start(
         terminal.resume = resume;
         terminal.restart_env = p.env;
         terminal.holder = Some(instance);
+        let program = Some(crate::platform::random_hex());
+        terminal.instance = program.clone();
         let (tx, rx) = tokio::sync::oneshot::channel();
         st.pending.insert(id, tx);
-        let spawn = proto::Spawn { argv: p.argv, env, cwd, cols, rows };
+        let spawn = proto::Spawn { argv: p.argv, env, cwd, cols, rows, instance: program };
         // Queue the snapshot before spawning; the next start kills any unrecorded spawn.
         core.save(&st);
         st.link(id).expect("assigned holder").send(&proto::json_frame(proto::SPAWN, id, &spawn));

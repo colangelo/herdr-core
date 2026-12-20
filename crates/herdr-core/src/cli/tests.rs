@@ -164,3 +164,11 @@ fn connect_counts_the_plain_lines_the_core_answers() {
         assert_eq!(plain_line(format!("{line}\n").as_bytes()), (answered, last), "{line}");
     }
 }
+
+#[test]
+fn if_instance_needs_a_core_that_advertises_max_instance() {
+    let old = serde_json::json!({"features": ["max.fork"]});
+    assert_eq!(checks_instance(&old).unwrap_err().kind, "needs_update");
+    assert_eq!(checks_instance(&serde_json::json!({})).unwrap_err().kind, "needs_update");
+    assert!(checks_instance(&serde_json::json!({"features": ["max.fork", "max.instance"]})).is_ok());
+}

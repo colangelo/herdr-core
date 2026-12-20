@@ -69,7 +69,7 @@ impl Core {
                 return;
             }
         };
-        let base_env = crate::platform::program_env().await;
+        let base_env = self.program_env().await;
         let mut st = self.lock();
         if st.stopping
             || self.restart.load(Ordering::SeqCst)
@@ -82,7 +82,9 @@ impl Core {
             .reg
             .terminals
             .values()
+            // One being killed gets no new program: a kill checked against the lost one ends it.
             .filter(|t| t.is_live() && t.keep && t.holder.is_none() && (startup || t.restart_after_ms <= now_ms()))
+            .filter(|t| !st.killing.contains(&t.id()))
             .map(|t| t.id())
             .collect();
         for id in ids {
@@ -119,19 +121,21 @@ impl Core {
             t.resume = resume;
             t.scope = Some(scope);
             t.holder = Some(instance);
+            t.instance = Some(crate::platform::random_hex()); // a new program
             t.argv = shell.clone();
             t.cwd = cwd.clone();
             t.template = None;
             t.reported = false;
             t.title.clear();
             t.full_screen = false;
+            t.viewer_input = Default::default();
             t.win32_input = false;
             t.printed = 0;
             t.screen = "exact".into();
             t.submit = None;
             t.stop = None;
             t.paste_gap_ms = None;
-            let spawn = proto::Spawn { argv, env, cwd, cols: t.cols, rows: t.rows };
+            let spawn = proto::Spawn { argv, env, cwd, cols: t.cols, rows: t.rows, instance: t.instance.clone() };
             let identity = t.identity.clone();
             if !restore_screen {
                 let _ = std::fs::remove_file(self.snapshot_path(id));
@@ -152,6 +156,10 @@ impl Core {
             });
             screen.set_xtversion(&identity);
             st.screens.insert(id, screen);
+            // A viewer from a failed try was shown another program's instance: it must not reach this one.
+            for v in st.viewers.remove(&id).unwrap_or_default() {
+                v.conn.with(|out| out.finish(v.channel, br#"{"reason":"replaced"}"#));
+            }
             // Claim and queue the snapshot before sending: a slow holder never gets a second spawn.
             // If a crash leaves the spawn unrecorded, the next start kills it.
             self.save(&st);

@@ -93,6 +93,25 @@ their behavior. A bad setting reports a config error; a shell that cannot start
 reports `spawn_failed`. Recovery stays pending and retries, with errors in
 `core.log` (config) or `holder.log` (spawn); it never silently falls back to another shell.
 
+## A stable SSH agent path
+
+On Unix, programs normally inherit the core's own `SSH_AUTH_SOCK`. With this
+in the same config.toml (off by default):
+
+```toml
+stable_ssh_agent = true
+```
+
+programs get `SSH_AUTH_SOCK` set to a symlink beside the core's socket,
+`<session>.ssh-agent.sock`, and `hc server status --json` reports its path as
+`ssh_agent_link`. At each core start the link points at the core's own agent,
+or is removed when the core has none (programs still get the path). A tool of the same user can repoint it,
+for example at a forwarded agent and back, and new commands in every terminal
+reach the new agent without a restart. A `--env SSH_AUTH_SOCK=...` on a run
+still wins. The setting is read at core start. Leave it off unless something
+manages the link: whatever it points at is reachable by every program the
+core runs.
+
 ## Draft wait
 
 Sends and parent notes wait for you to send or clear an unfinished draft,

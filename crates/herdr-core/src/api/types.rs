@@ -161,6 +161,10 @@ pub struct StatusResult {
     pub keeps_running_after_logout: Option<bool>,
     /// Account for the administrator's loginctl enable-linger command.
     pub logout_linger_user: Option<String>,
+    /// With `stable_ssh_agent` on (Unix): the symlink programs get as
+    /// SSH_AUTH_SOCK. Repoint it to change the agent new programs reach; absent when off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_agent_link: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -317,6 +321,20 @@ pub struct TerminalParams {
 }
 
 #[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
+pub struct KillParams {
+    /// The terminal: `t7`, a name, or `machine/t7`.
+    #[arg(default_value = "", hide_default_value = true)]
+    pub terminal: String,
+    /// Who is calling; a parent looking at its child has seen its news.
+    #[arg(skip)]
+    pub caller: Option<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
+}
+
+#[derive(clap::Args, Serialize, Deserialize, JsonSchema)]
 pub struct ListParams {
     /// Include finished terminals.
     #[arg(long)]
@@ -401,6 +419,15 @@ pub struct AttachParams {
     #[arg(long)]
     #[serde(default)]
     pub observe: bool,
+    /// Type, but never set the size: the terminal keeps the size other viewers set.
+    #[arg(long, conflicts_with = "observe")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub passive_size: bool,
+    /// This viewer's typing is not reported as viewer input (`viewer_input_ms`, `viewer_draft`,
+    /// the `viewer_input` event): for a client that tracks its own typing, like herdr.
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub untracked_input: bool,
     /// Observer understands core-to-viewer RESIZE before replacement paints.
     #[arg(skip)]
     #[serde(default)]
@@ -426,6 +453,10 @@ pub struct AttachParams {
     #[arg(skip)]
     #[serde(default)]
     pub caller: Option<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).
+    #[arg(skip)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -506,6 +537,10 @@ pub struct SendParams {
     /// bare wait from the same caller waits for this send's turn.
     #[arg(skip)]
     pub caller: Option<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -560,6 +595,10 @@ pub struct KeysParams {
     /// Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
     #[arg(required = true)]
     pub keys: Vec<String>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -576,6 +615,10 @@ pub struct InterruptParams {
     /// Seconds to watch for an effect (default 10).
     #[arg(long, value_parser = cli_seconds)]
     pub timeout: Option<f64>,
+    /// Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too).
+    #[arg(long)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub if_instance: Option<String>,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -842,6 +885,23 @@ pub struct MachineRenameParams {
 #[derive(Serialize, JsonSchema)]
 pub struct MachineListResult {
     pub machines: Vec<crate::remote::MachineView>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct GetResult {
+    #[serde(flatten)]
+    pub terminal: Public,
+    /// TCP ports its program and the processes under it listen on now, by
+    /// port then address; absent when none (or on Windows, where it is not read).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ports: Vec<Port>,
+}
+
+#[derive(Serialize, JsonSchema, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub struct Port {
+    pub port: u16,
+    /// The address it is bound to: `127.0.0.1`, `0.0.0.0` (every IPv4 one), `::`.
+    pub address: String,
 }
 
 #[derive(Serialize, JsonSchema)]

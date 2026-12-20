@@ -4,9 +4,25 @@ set -eu
 bin=${1:?usage: mac-bundle herdr-core output.app}
 app=${2:?usage: mac-bundle herdr-core output.app}
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
+. "$root/distribution/macos-identity"
 version=$("$bin" --version)
 version=${version#hc }
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$app/Contents/Library/LaunchAgents"
+cp "$root/distribution/macos/AppIcon.icns" "$root/distribution/macos/Assets.car" "$app/Contents/Resources/"
 cp "$bin" "$app/Contents/MacOS/herdr-core"
 chmod 755 "$app/Contents/MacOS/herdr-core"
-sed "s/@VERSION@/$version/g" "$root/distribution/macos-Info.plist" > "$app/Contents/Info.plist"
+sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s/@NAME@/$HC_MACOS_NAME/g" \
+  "$root/distribution/macos-Info.plist" > "$app/Contents/Info.plist"
+sed -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" "$root/distribution/macos-login.plist" \
+  > "$app/Contents/Library/LaunchAgents/$HC_MACOS_IDENTIFIER.login.plist"
+# The launcher that Finder and Spotlight open (fork issue 478): the same
+# executable under its own bundle identifier. Holders check in with AppKit as
+# this bundle, so an open of this bundle only activates a holder; install
+# copies the launcher to ~/Applications instead.
+launcher="$app/Contents/Helpers/$HC_MACOS_NAME.app"
+mkdir -p "$launcher/Contents/MacOS" "$launcher/Contents/Resources"
+cp "$root/distribution/macos/AppIcon.icns" "$root/distribution/macos/Assets.car" "$launcher/Contents/Resources/"
+cp "$bin" "$launcher/Contents/MacOS/herdr-core"
+chmod 755 "$launcher/Contents/MacOS/herdr-core"
+sed -e "s/@VERSION@/$version/g" -e "s/@IDENTIFIER@/$HC_MACOS_IDENTIFIER/g" -e "s/@NAME@/$HC_MACOS_NAME/g" \
+  "$root/distribution/macos-open-Info.plist" > "$launcher/Contents/Info.plist"

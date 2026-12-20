@@ -109,6 +109,76 @@ fn automatic_input_requires_support_at_every_hop() {
     }
 }
 
+const INSTANCE: &str = "0123456789abcdef0123456789abcdef";
+
+#[tokio::test]
+async fn a_malformed_instance_is_refused_here_and_never_sent_to_a_far_core() {
+    // The far core may be of a build that accepts any string and echoes it back.
+    let (frames, mut sent) = mpsc::unbounded_channel();
+    let line = Line::new(frames, &json!({"features": ["max.instance"]}));
+    let long = format!("{INSTANCE}0");
+    let upper = INSTANCE.to_uppercase();
+    let bad = [json!("not-an-instance-s3cret"), json!(""), json!("abc123"), json!(upper), json!(long), json!(7)];
+    for if_instance in bad {
+        let params = json!({"terminal": "t1", "if_instance": if_instance});
+        let called = line.call("away", "terminal.send", params, Duration::from_millis(20)).await;
+        let err = called.unwrap_err();
+        assert_eq!(err.kind, "invalid_params", "{if_instance}");
+        let shown = format!("{} {} {}", err.kind, err.message, err.hint);
+        assert!(if_instance.as_str().is_none_or(|v| v.is_empty() || !shown.contains(v)), "echoed: {shown}");
+    }
+    assert!(sent.try_recv().is_err(), "nothing went out on the line");
+}
+
+#[tokio::test]
+async fn an_instance_check_goes_only_to_a_core_that_makes_it() {
+    for checks in [false, true] {
+        let (frames, mut sent) = mpsc::unbounded_channel();
+        let line = Line::new(frames, &json!({"features": if checks { vec!["max.instance"] } else { vec![] }}));
+        // The calls sent, not the cancels that follow their timeouts.
+        let mut calls = |method: &str| -> Vec<Value> {
+            std::iter::from_fn(|| sent.try_recv().ok())
+                .map(|frame| serde_json::from_slice::<Value>(&frame[wire::HEADER..]).unwrap())
+                .filter(|req| req["method"] == method)
+                .collect()
+        };
+        for method in ["terminal.send", "terminal.keys", "terminal.kill", "terminal.attach"] {
+            let params = json!({"terminal": "t1", "if_instance": INSTANCE});
+            let called = line.call("away", method, params, Duration::from_millis(20)).await;
+            let sent = calls(method);
+            assert_eq!(sent.len(), checks as usize, "{method}");
+            if let Some(req) = sent.first() {
+                assert_eq!(req["params"]["if_instance"], INSTANCE, "{method}: the far core gets the check unchanged");
+            }
+            if !checks {
+                assert_eq!(called.unwrap_err().kind, "needs_update", "{method}: an older core would act anyway");
+            }
+        }
+        line.call("away", "terminal.kill", json!({"terminal": "t1"}), Duration::from_millis(20)).await.ok();
+        assert_eq!(calls("terminal.kill").len(), 1, "without a check, any core takes it");
+    }
+}
+
+#[tokio::test]
+async fn a_passive_size_attach_goes_only_to_a_core_that_keeps_it_passive() {
+    for keeps in [false, true] {
+        let (frames, mut sent) = mpsc::unbounded_channel();
+        let line = Line::new(frames, &json!({"features": if keeps { vec!["max.passive_size"] } else { vec![] }}));
+        let params = json!({"terminal": "t1", "passive_size": true});
+        let called = line.call("away", "terminal.attach", params, Duration::from_millis(20)).await;
+        let attaches: Vec<Value> = std::iter::from_fn(|| sent.try_recv().ok())
+            .map(|frame| serde_json::from_slice::<Value>(&frame[wire::HEADER..]).unwrap())
+            .filter(|req| req["method"] == "terminal.attach")
+            .collect();
+        assert_eq!(attaches.len(), keeps as usize);
+        if keeps {
+            assert_eq!(attaches[0]["params"]["passive_size"], true, "the far core gets it unchanged");
+        } else {
+            assert_eq!(called.unwrap_err().kind, "needs_update", "an older core would size the terminal");
+        }
+    }
+}
+
 #[tokio::test]
 async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
     for (feature, confirmed) in [(false, true), (true, false), (true, true)] {
@@ -179,6 +249,55 @@ async fn automatic_input_survives_relays_but_not_a_capability_downgrade() {
         drop(core);
         let _ = std::fs::remove_dir_all(root);
     }
+}
+
+#[tokio::test]
+async fn a_relayed_reattach_carries_the_instance_the_viewer_attached_with() {
+    let root = crate::test_tmp().join(format!("hc-reattach-instance-{}", crate::platform::random_hex()));
+    let paths = Paths {
+        socket: root.join("core.sock"),
+        holder_socket: root.join("holder.sock"),
+        state: root.clone(),
+        config: root.join("config.toml"),
+    };
+    paths.create_dirs().unwrap();
+    let core = Core::start(paths, crate::api::CoreInfo { id: "here".into(), name: "here".into() }).unwrap();
+    let machine: Machine = serde_json::from_value(json!({
+        "name": "away", "target": "away", "id": "away", "host": "away", "version": "test"
+    }))
+    .unwrap();
+    let conn = Arc::new(Conn::default());
+    let (old_frames, _old_rx) = mpsc::unbounded_channel();
+    let (frames, mut rx) = mpsc::unbounded_channel();
+    let line = Line::new(frames, &json!({"features": ["max.instance"]}));
+    let instance = "0123456789abcdef0123456789abcdef";
+    core.lock().relayed.insert(
+        (conn_key(&conn), 7),
+        Relayed {
+            active_at: std::time::Instant::now(),
+            automatic_input: false,
+            line: Line::new(old_frames, &json!({"features": ["max.instance"]})),
+            there: 9,
+            conn: conn.clone(),
+            machine: machine.id.clone(),
+            terminal: "t1".into(),
+            params: json!({"terminal": "t1", "if_instance": instance}),
+            size_pending: false,
+        },
+    );
+    let task = tokio::spawn(reattach(core.clone(), machine, line.clone()));
+    let frame = rx.recv().await.unwrap();
+    let request: Value = serde_json::from_slice(&frame[wire::HEADER..]).unwrap();
+    assert_eq!(request["method"], "terminal.attach");
+    assert_eq!(request["params"]["if_instance"], instance, "the far core checks the program again");
+    assert_eq!(request["params"]["resumed"], true);
+    // That terminal runs another program now: the viewer does not get it.
+    let refused = json!({"code": -32000, "message": "another program", "data": {"kind": "instance_mismatch"}});
+    line.take_reply(json!({"id": request["id"], "error": refused}));
+    task.await.unwrap();
+    assert!(!core.lock().relayed.contains_key(&(conn_key(&conn), 7)), "a refused reattach ends the viewer");
+    drop(core);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[tokio::test]

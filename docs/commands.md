@@ -44,7 +44,7 @@ No terminal
 More
   templates                   list templates
   events                      follow changes live
-  server start|stop|status|restart
+  server start|stop|status|restart|login-item
                               stop parks kept terminals; next start resumes them or opens shells
   update [--version X|--from <file>]   latest release, at least X, or a build
   machine add|ls|login|update|rename|rm   other machines, over ssh or a command
@@ -54,7 +54,8 @@ More
 
 <t> is an address like t7 or t1b, or a name. In a terminal, attach, read, get,
 kill, rm, wait and interrupt pick one when it's left out.
-Options: --json (default when piped; run and read print text), -V --version,
+Options: --json (default when piped; run and read print text), --session <name>
+before the command (an isolated core, like HC_SESSION), -V --version,
 --licenses (what hc includes, and their licenses).
 Per command: hc <command> --help
 Settings: ~/.config/herdr-core/config.toml. notes = false: hc types nothing
@@ -85,6 +86,7 @@ Arguments:
 Options:
       --json               JSON output even in a terminal
       --observe            Watch only: never type or resize
+      --passive-size       Type, but never set the size: the terminal keeps the size other viewers set
       --history <HISTORY>  Scrollback lines to show first (main screen only) [default: 0]
   -h, --help               Print help
 ```
@@ -237,9 +239,10 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --json               JSON output even in a terminal
-      --timeout <TIMEOUT>  Seconds to watch for an effect (default 10)
-  -h, --help               Print help
+      --json                       JSON output even in a terminal
+      --timeout <TIMEOUT>          Seconds to watch for an effect (default 10)
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too)
+  -h, --help                       Print help
 ```
 
 ## hc keep
@@ -270,8 +273,9 @@ Arguments:
   <KEYS>...   Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too)
+      --json                       JSON output even in a terminal
+  -h, --help                       Print help
 ```
 
 ## hc kill
@@ -285,8 +289,9 @@ Arguments:
   [TERMINAL]  The terminal: `t7`, a name, or `machine/t7`
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch` (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too)
+      --json                       JSON output even in a terminal
+  -h, --help                       Print help
 ```
 
 ## hc label
@@ -532,12 +537,13 @@ Arguments:
   <TEXT>      Pasted, then submitted with Enter
 
 Options:
-      --force              Type even if the program is blocked (it may answer its dialog)
-      --json               JSON output even in a terminal
-      --if <STATUS>        Only type if the status is exactly this [possible values: idle, working]
-      --wait               Then wait for the turn this send started
-      --timeout <TIMEOUT>  With wait: seconds before it checks in (default: config, else 180)
-  -h, --help               Print help
+      --force                      Type even if the program is blocked (it may answer its dialog)
+      --json                       JSON output even in a terminal
+      --if <STATUS>                Only type if the status is exactly this [possible values: idle, working]
+      --wait                       Then wait for the turn this send started
+      --timeout <TIMEOUT>          With wait: seconds before it checks in (default: config, else 180)
+      --if-instance <IF_INSTANCE>  Only if it still runs this program (its `instance`); else `instance_mismatch`, and nothing more is typed once it changes (the instance changes only when core spawns the program, so one swapped inside a shell, like `exec`, keeps it; check status or turn too)
+  -h, --help                       Print help
 ```
 
 ## hc server
@@ -548,11 +554,66 @@ Start, stop or inspect the core
 Usage: hc server [OPTIONS] <COMMAND>
 
 Commands:
-  start    Start a stopped core using this shell's environment
-  stop     
-  status   
-  restart  Restart the core with its existing environment. Running programs stay alive
-  help     Print this message or the help of the given subcommand(s)
+  start       Start a stopped core using this shell's environment
+  stop        
+  status      
+  restart     Restart the core with its existing environment. Running programs stay alive
+  login-item  Start the core at login, as Herdr Max Core in Login Items (macOS)
+  help        Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item
+
+```text
+Start the core at login, as Herdr Max Core in Login Items (macOS)
+
+Usage: hc server login-item [OPTIONS] <COMMAND>
+
+Commands:
+  on      Start the core at every login (it finds a running core and leaves it)
+  off     Stop starting the core at login
+  status  Whether the core starts at login
+  help    Print this message or the help of the given subcommand(s)
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item off
+
+```text
+Stop starting the core at login
+
+Usage: hc server login-item off [OPTIONS]
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item on
+
+```text
+Start the core at every login (it finds a running core and leaves it)
+
+Usage: hc server login-item on [OPTIONS]
+
+Options:
+      --json  JSON output even in a terminal
+  -h, --help  Print help
+```
+
+## hc server login-item status
+
+```text
+Whether the core starts at login
+
+Usage: hc server login-item status [OPTIONS]
 
 Options:
       --json  JSON output even in a terminal
@@ -631,7 +692,7 @@ Swap this hc for another build and restart (terminals keep running)
 Usage: hc update [OPTIONS]
 
 Options:
-      --from <FILE>      A herdr-core binary to use (default: download the latest release)
+      --from <FILE>      A herdr-core binary to use (default: download the herdr-max fork's latest release)
       --json             JSON output even in a terminal
       --version <X.Y.Z>  At least this release (`0.1.4`): nothing changes when this hc is already that or newer
       --force            Allow an older version (saved state only moves forward), or a release of another protocol generation

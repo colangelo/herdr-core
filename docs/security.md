@@ -70,6 +70,7 @@ See [machines](machines.md).
 On Unix, sockets live under `$XDG_RUNTIME_DIR/herdr-core/` when set.
 Otherwise core uses `/run/user/<uid>/herdr-core/` if that runtime directory exists, then falls back to the session's state directory.
 The client socket is named `<session>.sock`; holder sockets sit beside it.
+With `stable_ssh_agent = true` (off by default), the symlink `<session>.ssh-agent.sock` sits there too: programs get it as `SSH_AUTH_SOCK`, so any agent it is pointed at is reachable by every program the core runs.
 On Windows, pipe names include the account name and session.
 
 `HC_SOCKET` overrides the client endpoint. Otherwise the socket setting in config can override it.
@@ -92,7 +93,7 @@ Updates restart the core while holders keep the terminals running.
 An update may also restart an older running core when the installed binary is already current.
 
 Release installers and updates download a manifest and check the archive's SHA-256 against it.
-The default release service is HTTPS at releases.herdr.dev.
+The default release service is HTTPS at https://raw.githubusercontent.com/colangelo/herdr-core/releases (this fork's `releases` branch; the archives are on its GitHub Releases).
 This trusts the release service and HTTPS; a checksum is not an independently signed release manifest.
 The manifest is not verified with a separate signing key.
 
@@ -105,7 +106,7 @@ Do not assume every downloaded build is signed.
 Only use a build you trust. The updater's compatibility checks are not a review of its code.
 
 On macOS, a release that ships `Herdr Core.app` installs as that bundle when hc is installed under your home folder and not as root.
-With the default release service, the installer and `hc update` refuse the bundle unless `codesign` finds it signed by Herdr's Apple team (`2W9652Q7QR`) with identifier `dev.herdr.core`.
+With the default release service, the installer and `hc update` refuse the bundle unless `codesign` finds it signed by the Apple team and identifier in `distribution/macos-identity` (this fork: team `XXXXXXXXXX`, identifier `dev.herdr.max.core`).
 Once hc runs from the bundle, an update will not replace it with a bare executable.
 As root or outside your home folder, they install the plain `herdr-core` executable, checked only by its SHA-256.
 With another `HERDR_RELEASES_URL`, or `hc update --from` a bundle, an ad-hoc signature with that identifier is enough, so that service or file is trusted as it is.

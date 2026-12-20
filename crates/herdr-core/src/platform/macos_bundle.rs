@@ -5,8 +5,20 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub const EXECUTABLE: &str = "Contents/MacOS/herdr-core";
-const REQUIREMENT: &str =
-    "=identifier \"dev.herdr.core\" and anchor apple generic and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
+/// The launcher Finder and Spotlight open (fork issue 478), inside the core
+/// bundle and copied to ~/Applications by install.
+pub const LAUNCHER: &str = concat!(env!("HC_MACOS_NAME"), ".app");
+pub const LAUNCHER_ID: &str = concat!(env!("HC_MACOS_IDENTIFIER"), ".open");
+/// Identifier and team come from distribution/macos-identity (build.rs).
+const IDENTIFIER: &str = env!("HC_MACOS_IDENTIFIER");
+const TEAM: &str = env!("HC_MACOS_TEAM");
+const REQUIREMENT: &str = concat!(
+    "=identifier \"",
+    env!("HC_MACOS_IDENTIFIER"),
+    "\" and anchor apple generic and certificate leaf[subject.OU] = \"",
+    env!("HC_MACOS_TEAM"),
+    "\""
+);
 const LSREGISTER: &str =
     "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
 
@@ -38,10 +50,10 @@ pub fn verify(path: &Path, local: bool) -> io::Result<()> {
     if local {
         let out = Command::new("/usr/bin/codesign").arg("-dv").arg(path).output()?;
         if String::from_utf8_lossy(&out.stderr).lines().any(|line| line == "Signature=adhoc") {
-            return verify("=identifier \"dev.herdr.core\"");
+            return verify(&format!("=identifier \"{IDENTIFIER}\""));
         }
     }
-    Err(io::Error::other("expected Herdr's Developer ID signature (dev.herdr.core, team 2W9652Q7QR)"))
+    Err(io::Error::other(format!("expected the signature of {IDENTIFIER}, team {TEAM}")))
 }
 
 struct Link {
@@ -197,11 +209,7 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     }
     let home = std::env::var_os("HOME").ok_or_else(|| io::Error::other("HOME is unset"))?;
     let home = PathBuf::from(home);
-    let base = if let Some(root) = bundle(dest) {
-        base_directory(root).to_path_buf()
-    } else {
-        home.join(".local/share/herdr-core")
-    };
+    let base = if let Some(root) = bundle(dest) { base_directory(root).to_path_buf() } else { default_base(&home) };
     std::fs::create_dir_all(&base)?;
     let base = base.canonicalize()?;
     let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(base.join("install.lock"))?;
@@ -309,8 +317,85 @@ pub fn install(source: &Path, dest: &Path, works: impl Fn(&Path) -> bool) -> io:
     // it, the first Local Network prompt names `herdr-core` with Apple's generic text.
     if result.is_ok() {
         let _ = Command::new(LSREGISTER).arg("-f").arg(&active).output();
+        // The launcher starts the default installation, so only that one
+        // publishes it.
+        if default_base(&home).canonicalize().is_ok_and(|default| default == base) {
+            match place_launcher(&active, &home.join("Applications")) {
+                Ok(Some(launcher)) => {
+                    let _ = Command::new(LSREGISTER).arg("-f").arg(&launcher).output();
+                }
+                Ok(None) => {}
+                Err(error) => eprintln!("hc: the {LAUNCHER} launcher was not installed: {error}"),
+            }
+        }
     }
     result
+}
+
+fn default_base(home: &Path) -> PathBuf {
+    home.join(".local/share/herdr-core")
+}
+
+/// The installed core's executable, which the launcher starts.
+pub fn installed_core_executable() -> Option<PathBuf> {
+    let home = PathBuf::from(std::env::var_os("HOME")?);
+    let exe = default_base(&home).join("active/Herdr Core.app").join(EXECUTABLE);
+    exe.is_file().then_some(exe)
+}
+
+/// Whether `exe` is the launcher's executable rather than the core bundle's.
+pub fn is_launcher_executable(exe: &Path) -> bool {
+    exe.ends_with(Path::new("Contents/Helpers").join(LAUNCHER).join(EXECUTABLE))
+        || exe.ends_with(Path::new("Applications").join(LAUNCHER).join(EXECUTABLE))
+}
+
+/// Copies the bundle's launcher into `apps`, replacing an older copy in one
+/// swap. `None` when the bundle carries no launcher (older builds).
+fn place_launcher(active: &Path, apps: &Path) -> io::Result<Option<PathBuf>> {
+    let source = active.join("Contents/Helpers").join(LAUNCHER);
+    if !source.is_dir() {
+        return Ok(None);
+    }
+    let dest = apps.join(LAUNCHER);
+    if dest.exists() && !is_launcher(&dest) {
+        return Err(io::Error::other(format!("{} is another app; leaving it alone", dest.display())));
+    }
+    std::fs::create_dir_all(apps)?;
+    let staged = apps.join(format!(".{LAUNCHER}.{}", super::random_hex()));
+    // ditto keeps the signature, extended attributes and modes intact.
+    let copied = Command::new("/usr/bin/ditto").arg(&source).arg(&staged).status()?;
+    if !copied.success() {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(io::Error::other(format!("ditto exited with {copied}")));
+    }
+    // The outer signature check does not cover nested code fully: check the
+    // copy before it replaces a launcher that works.
+    if let Err(error) = check_launcher(&staged) {
+        let _ = std::fs::remove_dir_all(&staged);
+        return Err(error);
+    }
+    let swapped = activate(&staged, &dest);
+    // After a swap the staging path holds the previous launcher.
+    let _ = std::fs::remove_dir_all(&staged);
+    swapped?;
+    Ok(Some(dest))
+}
+
+fn check_launcher(app: &Path) -> io::Result<()> {
+    if !is_launcher(app) {
+        return Err(io::Error::other(format!("{} does not name {LAUNCHER_ID}", app.display())));
+    }
+    let out = Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(app).output()?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(io::Error::other(format!("the launcher's signature is invalid: {}", why.trim())));
+    }
+    Ok(())
+}
+
+fn is_launcher(app: &Path) -> bool {
+    std::fs::read_to_string(app.join("Contents/Info.plist"))
+        .is_ok_and(|plist| plist.contains(&format!("<string>{LAUNCHER_ID}</string>")))
 }
 
 pub fn core_executable(exe: &Path) -> PathBuf {
@@ -383,6 +468,88 @@ mod tests {
         legacy_notice_once(&state, &mut out);
         assert_eq!(out, b"hc: run hc update to finish installing Herdr Core\n");
         assert!(state.join("bundle-upgrade-notice").is_file());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A core bundle whose launcher is a real, ad-hoc signed app bundle.
+    fn fake_bundle(root: &Path, marker: &str) -> PathBuf {
+        let active = root.join(marker).join("Herdr Core.app");
+        let launcher = active.join("Contents/Helpers").join(LAUNCHER);
+        std::fs::create_dir_all(launcher.join("Contents/MacOS")).unwrap();
+        let plist = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><plist version=\"1.0\"><dict>\
+             <key>CFBundleIdentifier</key><string>{LAUNCHER_ID}</string>\
+             <key>CFBundleExecutable</key><string>herdr-core</string>\
+             <key>CFBundleShortVersionString</key><string>{marker}</string></dict></plist>"
+        );
+        std::fs::write(launcher.join("Contents/Info.plist"), plist).unwrap();
+        std::fs::copy("/usr/bin/true", launcher.join(EXECUTABLE)).unwrap();
+        let signed =
+            Command::new("/usr/bin/codesign").args(["--force", "--sign", "-"]).arg(&launcher).output().unwrap();
+        assert!(signed.status.success(), "{signed:?}");
+        active
+    }
+
+    fn version_of(app: &Path) -> String {
+        let plist = std::fs::read_to_string(app.join("Contents/Info.plist")).unwrap();
+        let tail = plist.split("<key>CFBundleShortVersionString</key><string>").nth(1).unwrap();
+        tail.split('<').next().unwrap().to_string()
+    }
+
+    #[test]
+    fn install_places_the_launcher_and_replaces_an_older_one() {
+        let root = std::env::temp_dir().join(format!("hc-launcher-{}", super::super::random_hex()));
+        let apps = root.join("Applications");
+        let dest = place_launcher(&fake_bundle(&root, "one"), &apps).unwrap().unwrap();
+        assert_eq!(dest, apps.join(LAUNCHER));
+        assert_eq!(place_launcher(&fake_bundle(&root, "two"), &apps).unwrap(), Some(dest.clone()));
+        assert_eq!(version_of(&dest), "two");
+        let names: Vec<_> = std::fs::read_dir(&apps).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [std::ffi::OsString::from(LAUNCHER)], "no staging copy is left");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_launcher_with_a_broken_signature_never_replaces_a_working_one() {
+        let root = std::env::temp_dir().join(format!("hc-launcher-{}", super::super::random_hex()));
+        let apps = root.join("Applications");
+        place_launcher(&fake_bundle(&root, "good"), &apps).unwrap();
+        let bad = fake_bundle(&root, "bad");
+        let exe = bad.join("Contents/Helpers").join(LAUNCHER).join(EXECUTABLE);
+        let mut bytes = std::fs::read(&exe).unwrap();
+        // Mid-file is signed code; the tail is signature padding.
+        let middle = bytes.len() / 2;
+        bytes[middle] ^= 0xff;
+        std::fs::write(&exe, bytes).unwrap();
+        let error = place_launcher(&bad, &apps).unwrap_err();
+        assert!(error.to_string().contains("signature"), "{error}");
+        assert_eq!(version_of(&apps.join(LAUNCHER)), "good");
+        let names: Vec<_> = std::fs::read_dir(&apps).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(names, [std::ffi::OsString::from(LAUNCHER)], "no staging copy is left");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_launcher_path_counts_as_the_launcher() {
+        let helper = Path::new("/x/Herdr Core.app/Contents/Helpers").join(LAUNCHER).join(EXECUTABLE);
+        let published = Path::new("/Users/u/Applications").join(LAUNCHER).join(EXECUTABLE);
+        assert!(is_launcher_executable(&helper));
+        assert!(is_launcher_executable(&published));
+        assert!(!is_launcher_executable(Path::new("/x/active/Herdr Core.app/Contents/MacOS/herdr-core")));
+    }
+
+    #[test]
+    fn install_leaves_a_foreign_app_and_bundles_without_a_launcher_alone() {
+        let root = std::env::temp_dir().join(format!("hc-launcher-{}", super::super::random_hex()));
+        let apps = root.join("Applications");
+        let bare = root.join("bare/Herdr Core.app");
+        std::fs::create_dir_all(&bare).unwrap();
+        assert_eq!(place_launcher(&bare, &apps).unwrap(), None);
+        let foreign = apps.join(LAUNCHER).join("Contents");
+        std::fs::create_dir_all(&foreign).unwrap();
+        std::fs::write(foreign.join("Info.plist"), "<string>com.example.other</string>").unwrap();
+        assert!(place_launcher(&fake_bundle(&root, "one"), &apps).is_err());
+        assert_eq!(std::fs::read_to_string(foreign.join("Info.plist")).unwrap(), "<string>com.example.other</string>");
         std::fs::remove_dir_all(root).unwrap();
     }
 

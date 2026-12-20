@@ -177,11 +177,40 @@ mod macos_bundle;
 #[cfg(target_os = "macos")]
 mod macos_launchd;
 #[cfg(target_os = "macos")]
+mod macos_login;
+#[cfg(target_os = "macos")]
+mod macos_objc;
+#[cfg(target_os = "macos")]
+mod macos_open;
+#[cfg(target_os = "macos")]
 mod macos_responsibility;
 #[cfg(target_os = "macos")]
 mod macos_session;
 #[cfg(target_os = "macos")]
 mod macos_shutdown;
+
+#[cfg(target_os = "linux")]
+mod linux_ports;
+#[cfg(target_os = "macos")]
+mod macos_ports;
+
+/// TCP sockets any of `pids` is listening on, as (port, bound address).
+/// Windows: none (not read there).
+#[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(unused_variables))]
+pub fn listening_tcp(pids: &[i32]) -> Vec<(u16, std::net::IpAddr)> {
+    #[cfg(target_os = "macos")]
+    {
+        pids.iter().flat_map(|&pid| macos_ports::listening(pid)).collect()
+    }
+    #[cfg(target_os = "linux")]
+    {
+        linux_ports::listening(pids)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        Vec::new()
+    }
+}
 
 /// Whether this core's systemd user manager stays alive after the last logout,
 /// and the account an administrator can enable lingering for.
@@ -211,6 +240,8 @@ pub fn foreground_tracks_jobs() -> bool {
 pub fn daemon_startup() -> bool {
     #[cfg(target_os = "macos")]
     {
+        macos_open::startup();
+        macos_login::startup();
         macos_bundle::installer_startup();
         macos_responsibility::holder_startup();
         macos_launchd::startup()
@@ -218,6 +249,27 @@ pub fn daemon_startup() -> bool {
     #[cfg(not(target_os = "macos"))]
     {
         false
+    }
+}
+
+/// What `hc server login-item` can do (fork issue 478).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoginItem {
+    On,
+    Off,
+    Status,
+}
+
+/// Starts the core at login as a named Login Item (macOS SMAppService).
+pub fn login_item(action: LoginItem) -> Result<serde_json::Value, crate::rpc::RpcError> {
+    #[cfg(target_os = "macos")]
+    {
+        macos_login::login_item(action)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = action;
+        Err(crate::rpc::RpcError::new("unsupported", "login items are a macOS feature", ""))
     }
 }
 
@@ -312,7 +364,7 @@ pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
     #[cfg(target_os = "macos")]
     if macos_bundle::source_is_bundle(path) {
         let local = std::env::var("HERDR_RELEASES_URL")
-            .is_ok_and(|url| url.trim_end_matches('/') != "https://releases.herdr.dev");
+            .is_ok_and(|url| url.trim_end_matches('/') != crate::releases::DEFAULT_BASE);
         macos_bundle::verify(path.parent().unwrap().parent().unwrap().parent().unwrap(), local)?;
     }
     Ok(())

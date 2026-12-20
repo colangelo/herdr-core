@@ -32,6 +32,11 @@ pub struct Terminal {
     pub restart_delay_ms: u64,
     #[serde(default)]
     pub program_started_ms: Option<u64>,
+    /// Which program it runs (or ran last): random, made at spawn, kept by its
+    /// holder across core restarts, new when `keep` replaces the program. Give it
+    /// as `if_instance` to act only on that program.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instance: Option<String>,
     /// "live" or "finished".
     pub state: String,
     pub pid: Option<u32>,
@@ -110,6 +115,10 @@ pub struct Terminal {
     /// viewer must hear it too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub win32_input: bool,
+    /// Typing seen through viewers (memory only, shown by `Public`).
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub(crate) viewer_input: crate::viewers::ViewerInput,
     /// Crash-only cleanup token: used if its holder is lost, never on a normal end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scope: Option<String>,
@@ -165,6 +174,37 @@ impl Terminal {
         }
         Ok(())
     }
+
+    /// `if_instance`: refuse unless it still runs that program. Callers hold
+    /// the core lock through the act it guards.
+    pub fn check_instance(&self, want: Option<&str>) -> Result<(), RpcError> {
+        valid_instance(want)?;
+        match want {
+            Some(want) if self.instance.as_deref() != Some(want) => Err(RpcError::new(
+                "instance_mismatch",
+                format!(
+                    "{} runs instance {} now, not {want}",
+                    self.address,
+                    self.instance.as_deref().unwrap_or("none")
+                ),
+                "its program was replaced: get it again before acting on it",
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// An `if_instance` is exactly what `random_hex` makes. A refusal never repeats what it was given.
+pub fn valid_instance(want: Option<&str>) -> Result<(), RpcError> {
+    let hex = |b: u8| matches!(b, b'0'..=b'9' | b'a'..=b'f');
+    if want.is_none_or(|w| w.len() == 32 && w.bytes().all(hex)) {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "invalid_params",
+        "if_instance must be exactly 32 lowercase hex characters",
+        "use the `instance` the terminal reports (hc get <t>)",
+    ))
 }
 
 /// After `t` and a first digit 1-9, ids count in these 30: no vowels (no
@@ -278,6 +318,7 @@ impl Registry {
                 restart_after_ms: 0,
                 restart_delay_ms: 0,
                 program_started_ms: None,
+                instance: None,
                 state: "live".into(),
                 pid: None,
                 exit_code: None,
@@ -309,6 +350,7 @@ impl Registry {
                 printed: 0,
                 full_screen: false,
                 win32_input: false,
+                viewer_input: Default::default(),
                 seen_ms: None,
                 submit: new.template.as_ref().and_then(|t| t.submit.clone()),
                 stop: new.template.as_ref().and_then(|t| t.stop.clone()),
@@ -453,6 +495,11 @@ impl Serialize for Public {
         let mut value = serde_json::to_value(&self.0).map_err(serde::ser::Error::custom)?;
         if let Some(fields) = value.as_object_mut() {
             PRIVATE.iter().for_each(|k| drop(fields.remove(*k)));
+            if let Some(at) = self.0.viewer_input.at_ms {
+                fields.insert("viewer_input_ms".into(), at.into());
+                fields.insert("viewer_draft".into(), self.0.viewer_input.draft.into());
+                fields.insert("viewer_draft_len".into(), self.0.viewer_input.draft_len.into());
+            }
         }
         value.serialize(s)
     }
@@ -467,6 +514,27 @@ impl JsonSchema for Public {
         let mut schema = Terminal::json_schema(generator);
         if let Some(props) = schema.get_mut("properties").and_then(|p| p.as_object_mut()) {
             PRIVATE.iter().for_each(|k| drop(props.remove(*k)));
+            props.insert(
+                "viewer_input_ms".into(),
+                serde_json::json!({
+                    "description": "When a person last typed into it through a viewer, ms since the epoch. Memory only: absent until someone types after the core started. Core's own sends do not count. Feature `max.viewer_input`.",
+                    "type": "integer", "format": "uint64", "minimum": 0
+                }),
+            );
+            props.insert(
+                "viewer_draft".into(),
+                serde_json::json!({
+                    "description": "Best guess that typed text is still unsent: text sets it, enter, ctrl-c, ctrl-u and ctrl-d clear it. Present with `viewer_input_ms`.",
+                    "type": "boolean"
+                }),
+            );
+            props.insert(
+                "viewer_draft_len".into(),
+                serde_json::json!({
+                    "description": "Characters in that draft (backspace takes one back; the clears above reset it), never the text. Present with `viewer_input_ms`; in a `viewer_input` event as `draft_len`, as of that event.",
+                    "type": "integer", "format": "uint32", "minimum": 0
+                }),
+            );
         }
         if let Some(required) = schema.get_mut("required").and_then(|r| r.as_array_mut()) {
             required.retain(|k| !k.as_str().is_some_and(|k| PRIVATE.contains(&k)));

@@ -31,6 +31,11 @@ struct Cli {
     /// JSON output even in a terminal.
     #[arg(long, global = true)]
     json: bool,
+    /// The hc session to reach, like HC_SESSION, which it overrides (reads the
+    /// same in sh, cmd and PowerShell). Before the command: some commands take
+    /// their own --session (a far machine's).
+    #[arg(long, value_name = "NAME")]
+    session: Option<String>,
     #[command(subcommand)]
     cmd: Option<Cmd>,
 }
@@ -50,7 +55,7 @@ enum Cmd {
     /// Show one terminal.
     Get(TerminalParams),
     /// End a terminal's program (hangup, then escalate).
-    Kill(TerminalParams),
+    Kill(crate::api::KillParams),
     /// Remove a finished terminal.
     Rm(TerminalParams),
     /// Set labels (key=value; key= removes).
@@ -94,7 +99,7 @@ enum Cmd {
     Templates,
     /// Swap this hc for another build and restart (terminals keep running).
     Update {
-        /// A herdr-core binary to use (default: download the latest release).
+        /// A herdr-core binary to use (default: download the herdr-max fork's latest release).
         #[arg(long, value_name = "FILE", conflicts_with = "version")]
         from: Option<std::path::PathBuf>,
         /// At least this release (`0.1.4`): nothing changes when this hc is
@@ -170,6 +175,10 @@ pub fn main() -> i32 {
         Err(e) if !e.use_stderr() || !(piped || args.iter().any(|a| a == "--json")) => e.exit(),
         Err(e) => return fail(&RpcError::new("usage", usage_message(&e), "see `hc --help`"), true),
     };
+    if let Some(session) = &cli.session {
+        // SAFETY: no other thread runs yet; every path below and a core this starts read it.
+        unsafe { std::env::set_var("HC_SESSION", session) };
+    }
     // A template's trailing flags may include --json: parse them before choosing how to print.
     let (cmd, asked) = match cli.cmd {
         Some(Cmd::Run(p)) => match Paths::from_env().and_then(|paths| flags_after_task(&paths, p)) {
@@ -243,7 +252,24 @@ fn interactive(json: bool) -> bool {
 
 fn call(paths: &Paths, method: &str, params: Value) -> Result<Value, RpcError> {
     let stream = client::connect_or_start(paths)?;
+    if !params["if_instance"].is_null() {
+        // An older core would ignore the check and act anyway.
+        let hello = client::call(&stream, "hello", json!({})).map_err(|e| client::explain_closed(paths, e))?;
+        checks_instance(&hello)?;
+    }
     client::call(&stream, method, params).map_err(|e| client::explain_closed(paths, e))
+}
+
+/// Refuses unless the core that said this `hello` checks `if_instance`.
+fn checks_instance(hello: &Value) -> Result<(), RpcError> {
+    if hello["features"].as_array().into_iter().flatten().any(|f| f == "max.instance") {
+        return Ok(());
+    }
+    Err(RpcError::new(
+        "needs_update",
+        "this core is older and can't check a terminal's instance",
+        "restart it with `hc server restart` to run the installed version, or update hc",
+    ))
 }
 
 /// The given target, else a picker in a terminal, else an error naming the
@@ -332,7 +358,7 @@ fn bare(paths: &Paths, json: bool) -> Result<Option<Out>, RpcError> {
     } else {
         chosen
     };
-    eprintln!("{}", crate::attach::run(paths, &address, false, 0)?);
+    eprintln!("{}", crate::attach::run(paths, &address, false, false, 0)?);
     Ok(None)
 }
 
@@ -364,7 +390,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             return Ok(None);
         }
         Cmd::Attach(p) => {
-            let message = crate::attach::run(&paths, &pick(p.terminal)?, p.observe, p.history)?;
+            let message = crate::attach::run(&paths, &pick(p.terminal)?, p.observe, p.passive_size, p.history)?;
             eprintln!("{message}");
             return Ok(None);
         }
@@ -585,6 +611,11 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             Out { json: r, human }
         }
         Cmd::Server { action: ServerCmd::Stop } => stop(&paths)?,
+        Cmd::Server { action: ServerCmd::LoginItem { action } } => {
+            let mut json = crate::platform::login_item(action.into())?;
+            let human = json.as_object_mut().and_then(|m| m.remove("human"));
+            Out { human: human.and_then(|h| h.as_str().map(str::to_string)).unwrap_or_default(), json }
+        }
         Cmd::Update { from: None, version, force } => {
             let this = format!("hc {}", env!("CARGO_PKG_VERSION"));
             if let Some(v) = &version

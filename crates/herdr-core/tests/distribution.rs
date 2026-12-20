@@ -74,6 +74,7 @@ impl Releases {
                         .args(args)
                         .env_remove("APPLE_CERTIFICATE_P12")
                         .env_remove("APPLE_CERTIFICATE_PASSWORD")
+                        .env_remove("HC_SIGN_IDENTITY")
                         .output()
                         .unwrap();
                     assert!(out.status.success(), "{script}: {out:?}");
@@ -696,4 +697,76 @@ fn a_machine_of_another_cpu_gets_the_released_build_for_it() {
     assert!(odd.root.join(".local/bin/herdr-core").is_file());
     odd.bin = odd.root.join(".local/bin/herdr-core");
     drop(r);
+}
+
+/// Fork issue 478: `hc server login-item on` registers this agent, which runs
+/// `--hc-login` once at a graphical login and is never kept alive.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_bundle_carries_a_one_shot_login_item_agent() {
+    let dir = std::env::temp_dir().join(format!("hc-login-plist-{}", std::process::id()));
+    let app = dir.join("Herdr Core.app");
+    let out = Command::new("sh").arg(format!("{ROOT}/../../scripts/mac-bundle")).arg(BIN).arg(&app).output().unwrap();
+    assert!(out.status.success(), "mac-bundle: {out:?}");
+    let identifier = env!("HC_MACOS_IDENTIFIER");
+    let plist = app.join(format!("Contents/Library/LaunchAgents/{identifier}.login.plist"));
+    let lint = Command::new("plutil").arg("-lint").arg(&plist).output().unwrap();
+    assert!(lint.status.success(), "{lint:?}");
+    let key = |path: &str| {
+        let out = Command::new("plutil").args(["-extract", path, "raw", "-o", "-"]).arg(&plist).output().unwrap();
+        assert!(out.status.success(), "{path}: {out:?}");
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    assert_eq!(key("Label"), format!("{identifier}.login"));
+    assert_eq!(key("BundleProgram"), "Contents/MacOS/herdr-core");
+    assert_eq!(key("ProgramArguments.1"), "--hc-login");
+    assert_eq!(key("RunAtLoad"), "true");
+    assert_eq!(key("KeepAlive"), "false");
+    assert_eq!(key("LimitLoadToSessionType"), "Aqua");
+    assert_eq!(key("AssociatedBundleIdentifiers.0"), identifier);
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Fork issue 478: Finder and Spotlight open a launcher with its own bundle
+/// identifier, because a running holder is the core bundle to LaunchServices.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_bundle_carries_a_signed_launcher_with_its_own_identifier() {
+    let dir = std::env::temp_dir().join(format!("hc-launcher-bundle-{}", std::process::id()));
+    let app = dir.join("Herdr Core.app");
+    for (shell, script) in [("sh", "mac-bundle"), ("bash", "mac-sign")] {
+        let mut cmd = Command::new(shell);
+        cmd.arg(format!("{ROOT}/../../scripts/{script}"));
+        if script == "mac-bundle" {
+            cmd.arg(BIN);
+        }
+        let out = cmd
+            .arg(&app)
+            .env_remove("APPLE_CERTIFICATE_P12")
+            .env_remove("APPLE_CERTIFICATE_PASSWORD")
+            .env_remove("HC_SIGN_IDENTITY")
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{script}: {out:?}");
+    }
+    let launcher = app.join(format!("Contents/Helpers/{}.app", env!("HC_MACOS_NAME")));
+    let id = |path: &Path| {
+        let out = Command::new("plutil")
+            .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-"])
+            .arg(path.join("Contents/Info.plist"))
+            .output()
+            .unwrap();
+        String::from_utf8(out.stdout).unwrap().trim().to_string()
+    };
+    let identifier = env!("HC_MACOS_IDENTIFIER");
+    assert_eq!(id(&app), identifier);
+    assert_eq!(id(&launcher), format!("{identifier}.open"));
+    assert!(launcher.join("Contents/Resources/AppIcon.icns").is_file());
+    assert!(launcher.join("Contents/Resources/Assets.car").is_file());
+    let signed = Command::new("codesign").args(["-dv"]).arg(&launcher).output().unwrap();
+    let details = String::from_utf8_lossy(&signed.stderr);
+    assert!(details.contains(&format!("Identifier={identifier}.open")), "{details}");
+    let verify = Command::new("codesign").args(["--verify", "--strict", "--deep"]).arg(&app).output().unwrap();
+    assert!(verify.status.success(), "{verify:?}");
+    std::fs::remove_dir_all(dir).unwrap();
 }

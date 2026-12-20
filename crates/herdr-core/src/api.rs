@@ -15,6 +15,19 @@ use std::time::Duration;
 
 pub const GENERATION: u32 = 1;
 pub const FEATURES: &[&str] = &[
+    // This build is the herdr-max fork (its manifest, its signing identity).
+    // First, away from the end where upstream adds features.
+    "max.fork",
+    // Terminals report their program's `instance`; send, keys, kill and attach take `if_instance`.
+    "max.instance",
+    // `terminal.attach` takes `passive_size`: a viewer that types but never sets the size.
+    "max.passive_size",
+    // `terminal.attach` takes `untracked_input`: that viewer's typing is not reported as viewer input.
+    "max.untracked_input",
+    // `terminal.get` reports the TCP ports a live terminal's processes listen on.
+    "max.ports",
+    // Terminal records report `viewer_input_ms`, `viewer_draft` and `viewer_draft_len` (typing through viewers); event `viewer_input`.
+    "max.viewer_input",
     "framed",
     "attach",
     "events",
@@ -88,12 +101,12 @@ methods! { Ctx<'_>;
     "terminal.list" => terminal_list, ListParams => ListResult,
         "Live terminals (all with `all`), optionally filtered by labels.",
         errors [];
-    "terminal.get" => terminal_get, TerminalParams => Public,
-        "One terminal's facts, live or finished.",
+    "terminal.get" => terminal_get, TerminalParams => GetResult,
+        "One terminal's facts, live or finished; a live one's also the TCP ports its program's processes listen on.",
         errors ["not_found", "machine_unknown"];
-    "terminal.kill" => terminal_kill, TerminalParams => Public,
+    "terminal.kill" => terminal_kill, KillParams => Public,
         "End the program: hangup, then terminate, then kill. Returns the observed result.",
-        errors ["not_found", "machine_unknown", "unavailable"];
+        errors ["not_found", "machine_unknown", "unavailable", "invalid_params", "instance_mismatch"];
     "terminal.rm" => terminal_rm, TerminalParams => RemoveResult,
         "Remove a finished terminal.",
         errors ["not_found", "machine_unknown", "live", "unavailable"];
@@ -107,19 +120,19 @@ methods! { Ctx<'_>;
         errors ["not_found", "machine_unknown"];
     "terminal.attach" => terminal_attach, AttachParams => AttachResult,
         "Open a raw stream to a live terminal on this framed connection (see `hello` with `framed`). Loss ends the stream even when kept; reattach after the restarted event.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "needs_framed", "invalid_params", "instance_mismatch"];
     "terminal.send" => terminal_send, SendParams => SendResult,
         "Paste text and press Enter after a person sends or clears their draft (at most 60 s since their last key), otherwise after ~3 s of quiet. Keys pressed during delivery are held, then delivered. Refuses a blocked program unless `force`.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "blocked", "status_mismatch", "invalid_params", "config", "cancelled", "instance_mismatch"];
     "terminal.wait" => terminal_wait, WaitParams => crate::wait::WaitResult,
         "Wait until the program is not working (any word but working, or it exited/was lost); already not working returns at once. A program that never reported status is working until it exits. After a send from the same caller, waits for the turn that send started. A message to the caller also ends it: ended false, reason message, from = sender. A timeout is a check-in: ended false, current status.",
         errors ["not_found", "machine_unknown", "invalid_params", "needs_target", "config", "unavailable"];
     "terminal.keys" => terminal_keys, KeysParams => KeysResult,
         "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params", "instance_mismatch"];
     "terminal.interrupt" => terminal_interrupt, InterruptParams => InterruptResult,
         "Press the stop key (esc if it reports status, else ctrl+c), then report what was observed. Never escalates.",
-        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params"];
+        errors ["not_found", "machine_unknown", "finished", "unavailable", "invalid_params", "instance_mismatch"];
     "terminal.put" => terminal_put, PutParams => PutResult,
         "Write bytes to a file beside a live terminal, on its machine, for its program to read (a pasted image). Lands in a folder of its own, removed with the terminal; the name is kept (a suffix when taken). On a direct route with chunk support, the timeout applies to each piece. A core sending the whole file to a relay applies its machine timeout to that call. Types nothing: paste the path yourself.",
         errors ["not_found", "machine_unknown", "finished", "invalid_params", "unavailable", "internal"];
@@ -244,6 +257,7 @@ async fn server_status(core: Ctx<'_>, _: Empty) -> Result<StatusResult, RpcError
         installed_by: crate::client::installed_by().map(String::from),
         keeps_running_after_logout,
         logout_linger_user,
+        ssh_agent_link: core.ssh_agent_link.as_ref().map(|link| link.display().to_string()),
     })
 }
 
@@ -317,18 +331,44 @@ async fn terminal_list(core: Ctx<'_>, p: ListParams) -> Result<ListResult, RpcEr
     Ok(ListResult { terminals, hidden_finished, machines })
 }
 
-async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+async fn terminal_get(core: Ctx<'_>, p: TerminalParams) -> Result<GetResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
     core.saw(p.caller.as_deref(), id);
-    let result = record(core, id).map(Public);
+    let result = record(core, id);
     core.flush_observed().await?;
-    result
+    let terminal = result?;
+    let ports = match (terminal.is_live(), terminal.pid) {
+        (true, Some(pid)) => {
+            let scopes: Vec<String> = terminal.scope.iter().cloned().collect();
+            let look = move || crate::platform::listening_tcp(&crate::sweep::tree(&scopes, &[pid as i32]));
+            ports(tokio::task::spawn_blocking(look).await.unwrap_or_default())
+        }
+        _ => Vec::new(),
+    };
+    Ok(GetResult { terminal: Public(terminal), ports })
 }
 
-async fn terminal_kill(core: Ctx<'_>, p: TerminalParams) -> Result<Public, RpcError> {
+/// Sorted, each once.
+fn ports(found: Vec<(u16, std::net::IpAddr)>) -> Vec<Port> {
+    let mut ports: Vec<Port> = found.into_iter().map(|(port, ip)| Port { port, address: ip.to_string() }).collect();
+    ports.sort();
+    ports.dedup();
+    ports
+}
+
+async fn terminal_kill(core: Ctx<'_>, p: KillParams) -> Result<Public, RpcError> {
+    crate::terminals::valid_instance(p.if_instance.as_deref())?;
     let id = resolve(core, &p.terminal)?;
-    if core.lock().reg.terminals.get(&id).is_some_and(|t| t.is_live()) {
-        core.lock().killing.insert(id);
+    let live = {
+        let mut st = core.lock();
+        let live = st.reg.terminals.get(&id).is_some_and(|t| t.is_live());
+        if live {
+            st.reg.terminals[&id].check_instance(p.if_instance.as_deref())?;
+            st.killing.insert(id); // under the check's lock: no other program starts there now
+        }
+        live
+    };
+    if live {
         core.kill(&[id]).await;
     }
     core.saw(p.caller.as_deref(), id); // covers the exit it caused
@@ -467,17 +507,20 @@ async fn terminal_attach(core: Ctx<'_>, p: AttachParams) -> Result<AttachResult,
     }
     let req = crate::viewers::AttachRequest {
         observe: p.observe,
+        passive_size: p.passive_size,
+        untracked_input: p.untracked_input,
         resize_notifications: p.resize_notifications,
         history: p.history,
         size: (p.cols, p.rows),
         display: p.display,
         resumed: p.resumed,
+        if_instance: p.if_instance,
     };
     let channel = core.attach(conn, id, req)?;
     Ok(AttachResult {
         channel,
         terminal: Public(record(core, id)?),
-        resize_notifications: p.observe && p.resize_notifications,
+        resize_notifications: (p.observe || p.passive_size) && p.resize_notifications,
         automatic_input: true,
     })
 }
@@ -486,7 +529,8 @@ async fn terminal_send(core: Ctx<'_>, p: SendParams) -> Result<SendResult, RpcEr
     let timeout = wait_timeout(core, p.timeout)?; // checked before anything is typed
     let id = resolve(core, &p.terminal)?;
     let text = core.tagged(p.caller.as_deref(), id, &p.text, false);
-    let sent = core.send(id, &text, p.force, p.only_if.map(|w| word(&w)).as_deref()).await?;
+    let only_if = p.only_if.map(|w| word(&w));
+    let sent = core.send(id, &text, p.force, only_if.as_deref(), p.if_instance.as_deref()).await?;
     if let Some(child) = p.caller.as_deref().and_then(crate::terminals::parse_id) {
         let mut st = core.lock();
         if let Some(c) = st
@@ -556,7 +600,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, RpcError> + S
 
 async fn terminal_keys(core: Ctx<'_>, p: KeysParams) -> Result<KeysResult, RpcError> {
     let id = resolve(core, &p.terminal)?;
-    let (status, turn) = core.keys(id, &p.keys).await?;
+    let (status, turn) = core.keys(id, &p.keys, p.if_instance.as_deref()).await?;
     core.saw(p.caller.as_deref(), id);
     core.flush_observed().await?;
     Ok(KeysResult { status, turn })
@@ -566,7 +610,7 @@ async fn terminal_interrupt(core: Ctx<'_>, p: InterruptParams) -> Result<Interru
     use crate::input::Interrupted;
     let timeout = seconds(p.timeout)?.unwrap_or(Duration::from_secs(10));
     let id = resolve(core, &p.terminal)?;
-    let (outcome, key) = core.interrupt(id, timeout).await?;
+    let (outcome, key) = core.interrupt(id, timeout, p.if_instance.as_deref()).await?;
     let outcome = match outcome {
         Interrupted::Stopped => "stopped",
         Interrupted::Exited => "exited",

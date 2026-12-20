@@ -166,3 +166,18 @@ fn the_rules_catch_what_breaks_and_allow_what_grows() {
     let gone = json!({"methods": [], "components": {"schemas": {}}});
     assert_eq!(breaks(&base, &gone), ["m: removed"]);
 }
+
+/// herdr-max fork: wire generation 1 and holder protocol 1 stay frozen, and
+/// our API keeps every method, param and result of the upstream release the
+/// patch stack sits on (`schema/upstream-base.openrpc.json`, copied from the
+/// base tag at each sync, never from our build).
+#[test]
+fn the_fork_keeps_the_upstream_base_api() {
+    assert_eq!(herdr_core::api::GENERATION, 1);
+    assert_eq!(herdr_core::holder_proto::VERSION, 1);
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../schema");
+    let base: Value =
+        serde_json::from_str(&std::fs::read_to_string(root.join("upstream-base.openrpc.json")).unwrap()).unwrap();
+    let broken = breaks(&base, &herdr_core::api::openrpc());
+    assert!(broken.is_empty(), "these changes break clients of upstream's API:\n{}", broken.join("\n"));
+}
