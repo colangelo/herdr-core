@@ -70,7 +70,7 @@ pub(super) enum Found {
     Failed(String),
 }
 
-/// The notification's text: it always names the version (ac, 2026-12-01).
+/// The notification's text: it always names the version.
 pub(super) fn message(found: &Found) -> String {
     match found {
         Found::Running { version, terminals } => {
@@ -184,7 +184,7 @@ fn check_in(runtime: &Runtime) {
 }
 
 /// Shows `text` in an alert with an OK button and waits for it. The open
-/// is ac's own click, so the app activates; the alert also sits at the
+/// is the user's own click, so the app activates; the alert also sits at the
 /// modal panel level, so it shows above other apps even if activation is
 /// refused after a slow start.
 fn alert(runtime: &Runtime, text: &str) {
@@ -516,7 +516,7 @@ mod tests {
 
     #[test]
     fn a_core_that_never_answers_is_reported_in_bounded_time() {
-        let (ours, _silent) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (ours, _silent) = crate::platform::Stream::pair().unwrap();
         let started = Instant::now();
         let found = probe(&ours, Duration::from_millis(200));
         assert!(matches!(found, Found::NotAnswering(_)), "{found:?}");
@@ -525,7 +525,7 @@ mod tests {
 
     #[test]
     fn a_core_that_answers_reports_its_version_and_terminals() {
-        let (ours, theirs) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (ours, theirs) = crate::platform::Stream::pair().unwrap();
         let core = std::thread::spawn(move || {
             let mut line = String::new();
             std::io::BufRead::read_line(&mut std::io::BufReader::new(&theirs), &mut line).unwrap();

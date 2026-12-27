@@ -126,6 +126,9 @@ impl Core {
             t.cwd = cwd.clone();
             t.template = None;
             t.reported = false;
+            if !resuming {
+                t.afar.clear();
+            }
             t.title.clear();
             t.full_screen = false;
             t.viewer_input = Default::default();
@@ -159,6 +162,9 @@ impl Core {
             // A viewer from a failed try was shown another program's instance: it must not reach this one.
             for v in st.viewers.remove(&id).unwrap_or_default() {
                 v.conn.with(|out| out.finish(v.channel, br#"{"reason":"replaced"}"#));
+            }
+            if !resuming {
+                st.afar_notes.remove(&id);
             }
             // Claim and queue the snapshot before sending: a slow holder never gets a second spawn.
             // If a crash leaves the spawn unrecorded, the next start kills it.

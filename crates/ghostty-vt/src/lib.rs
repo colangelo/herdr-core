@@ -56,6 +56,7 @@ mod ffi {
     pub const DATA_ACTIVE_SCREEN: i32 = 6;
     pub const DATA_SCROLLBAR: i32 = 9;
     pub const DATA_TITLE: i32 = 12;
+    pub const DATA_PWD: i32 = 13;
     pub const DATA_COLOR_FOREGROUND_DEFAULT: i32 = 22;
     pub const DATA_COLOR_BACKGROUND_DEFAULT: i32 = 23;
     pub const DATA_COLOR_CURSOR_DEFAULT: i32 = 24;
@@ -208,6 +209,8 @@ mod ffi {
         pub fn ghostty_color_scheme_report_encode(scheme: i32, buf: *mut u8, cap: usize, len: *mut usize) -> i32;
         pub fn ghostty_terminal_resize(t: Terminal, cols: u16, rows: u16, cw: u32, ch: u32) -> i32;
         pub fn ghostty_terminal_grid_ref(t: Terminal, point: Point, out: *mut GridRef) -> i32;
+        pub fn ghostty_grid_ref_row(grid: *const GridRef, row: *mut u64) -> i32;
+        pub fn ghostty_row_get(row: u64, data: i32, out: *mut c_void) -> i32;
         pub fn ghostty_formatter_terminal_new(
             alloc: *const c_void,
             out: *mut Formatter,
@@ -453,6 +456,14 @@ impl Terminal {
         std::mem::take(&mut self.hooks.responses)
     }
 
+    /// Override a single reply only if it matches what the parser just emitted.
+    pub fn replace_response(&mut self, from: usize, expected: &[u8], replacement: &[u8]) {
+        if self.hooks.responses.get(from..) == Some(expected) {
+            self.hooks.responses.truncate(from);
+            self.hooks.responses.extend_from_slice(replacement);
+        }
+    }
+
     /// Drops replies made after the first `keep` bytes (ones someone else gives).
     pub fn drop_responses_after(&mut self, keep: usize) {
         self.hooks.responses.truncate(keep);
@@ -504,6 +515,33 @@ impl Terminal {
     pub fn wheel(&self, up: bool) -> Vec<u8> {
         let (cols, rows) = self.size();
         let (cw, ch) = self.hooks.cell;
+        let at = ffi::MousePosition { x: (cols / 2) as f32 * cw as f32 + 1.0, y: (rows / 2) as f32 * ch as f32 + 1.0 };
+        self.mouse_report(None, (cols as u32, rows as u32, cw, ch), if up { 4 } else { 5 }, at)
+    }
+
+    /// The mouse format mode (1005, 1006, 1015 or 1016) the program set last, which
+    /// ghostty keeps apart from the mode bits; `None` for the X10 default. The C API
+    /// has no getter, so a click at column 151 of a 10-pixel grid tells them apart.
+    fn mouse_format(&self) -> Option<u16> {
+        let at = ffi::MousePosition { x: 1505.0, y: 5.0 };
+        match self.mouse_report(Some(2), (200, 1, 10, 10), 1, at).as_slice() {
+            [0x1b, b'[', b'<', rest @ ..] => Some(if rest.starts_with(b"0;151;") { 1006 } else { 1016 }),
+            [0x1b, b'[', b'M', _, _, _, _] => Some(1005),
+            [0x1b, b'[', digit, ..] if digit.is_ascii_digit() => Some(1015),
+            _ => None,
+        }
+    }
+
+    /// A button press encoded the way the program asked, on a grid of `(cols, rows,
+    /// cell width, cell height)`; `tracking` overrides the program's tracking mode.
+    fn mouse_report(
+        &self,
+        tracking: Option<i32>,
+        grid: (u32, u32, u32, u32),
+        button: i32,
+        at: ffi::MousePosition,
+    ) -> Vec<u8> {
+        let (cols, rows, cw, ch) = grid;
         unsafe {
             let (mut enc, mut ev) = (ptr::null_mut(), ptr::null_mut());
             if ffi::ghostty_mouse_encoder_new(ptr::null(), &mut enc) != ffi::SUCCESS {
@@ -514,10 +552,13 @@ impl Terminal {
                 return Vec::new();
             }
             ffi::ghostty_mouse_encoder_setopt_from_terminal(enc, self.raw);
+            if let Some(tracking) = tracking {
+                ffi::ghostty_mouse_encoder_setopt(enc, 0, (&raw const tracking).cast());
+            }
             let size = ffi::MouseSize {
                 size: size_of::<ffi::MouseSize>(),
-                screen_width: cols as u32 * cw,
-                screen_height: rows as u32 * ch,
+                screen_width: cols * cw,
+                screen_height: rows * ch,
                 cell_width: cw,
                 cell_height: ch,
                 padding_top: 0,
@@ -527,9 +568,7 @@ impl Terminal {
             };
             ffi::ghostty_mouse_encoder_setopt(enc, 2, (&raw const size).cast());
             ffi::ghostty_mouse_event_set_action(ev, 0);
-            ffi::ghostty_mouse_event_set_button(ev, if up { 4 } else { 5 });
-            let at =
-                ffi::MousePosition { x: (cols / 2) as f32 * cw as f32 + 1.0, y: (rows / 2) as f32 * ch as f32 + 1.0 };
+            ffi::ghostty_mouse_event_set_button(ev, button);
             ffi::ghostty_mouse_event_set_position(ev, at);
             let mut buf = [0u8; 64];
             let mut len = 0usize;
@@ -602,6 +641,10 @@ impl Terminal {
         unsafe { ffi::ghostty_terminal_resize(self.raw, cols.max(1), rows.max(1), cw, ch) };
     }
 
+    pub fn cell_size(&self) -> (u32, u32) {
+        self.hooks.cell
+    }
+
     pub fn size(&self) -> (u16, u16) {
         let (mut cols, mut rows) = (0u16, 0u16);
         unsafe {
@@ -633,6 +676,17 @@ impl Terminal {
         String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(s.ptr, s.len) }).into_owned()
     }
 
+    /// The latest raw directory report from terminal output (e.g. OSC 7).
+    pub fn reported_pwd(&self) -> Option<&str> {
+        let mut s = ffi::Str { ptr: ptr::null(), len: 0 };
+        let rc = unsafe { ffi::ghostty_terminal_get(self.raw, ffi::DATA_PWD, (&raw mut s).cast()) };
+        if rc != ffi::SUCCESS || s.ptr.is_null() || s.len == 0 {
+            return None;
+        }
+        // Ghostty owns the string until the next mutation, which needs &mut self.
+        std::str::from_utf8(unsafe { std::slice::from_raw_parts(s.ptr, s.len) }).ok()
+    }
+
     /// The active screen and its scrollback as plain text, soft wraps joined.
     pub fn plain_text(&self) -> String {
         String::from_utf8_lossy(&self.format(ffi::FORMAT_PLAIN, None, false)).into_owned()
@@ -642,6 +696,18 @@ impl Terminal {
         let point = ffi::Point { tag, value: ffi::PointValue { coord: ffi::Coord { x, y } } };
         let mut out = ffi::GridRef { size: size_of::<ffi::GridRef>(), node: ptr::null_mut(), x: 0, y: 0 };
         (unsafe { ffi::ghostty_terminal_grid_ref(self.raw, point, &mut out) } == ffi::SUCCESS).then_some(out)
+    }
+
+    fn continues_wrap(&self, tag: i32, y: u32) -> bool {
+        const ROW_WRAP_CONTINUATION: i32 = 2;
+        let Some(grid) = self.grid_ref(tag, 0, y) else { return false };
+        let mut row = 0;
+        let mut wrapped = false;
+        unsafe {
+            ffi::ghostty_grid_ref_row(&grid, &mut row) == ffi::SUCCESS
+                && ffi::ghostty_row_get(row, ROW_WRAP_CONTINUATION, (&raw mut wrapped).cast()) == ffi::SUCCESS
+                && wrapped
+        }
     }
 
     fn history_rows(&self) -> u32 {
@@ -669,7 +735,7 @@ impl Terminal {
             size: size_of::<ffi::FormatterOptions>(),
             emit,
             unwrap: joined,
-            trim: joined,
+            trim: emit == ffi::FORMAT_PLAIN && joined,
             extra: ffi::TerminalExtra {
                 size: size_of::<ffi::TerminalExtra>(),
                 // The full palette would paint over the viewer's own theme.
@@ -705,6 +771,11 @@ impl Terminal {
     /// scrollback lines (main screen only), then the screen with its modes,
     /// cursor and title.
     pub fn paint(&self, history: usize) -> Vec<u8> {
+        self.paint_with_reflow(history, false)
+    }
+
+    /// Preserve soft wraps for a viewer that paints at the source grid.
+    pub fn paint_with_reflow(&self, history: usize, reflow: bool) -> Vec<u8> {
         let (cols, rows) = self.size();
         let last = (cols.saturating_sub(1), rows.saturating_sub(1) as u32);
         // A soft reset leaves mouse, focus, paste, sync and key modes alone: turn
@@ -714,6 +785,9 @@ impl Terminal {
 \x1b[?1005l\x1b[?1006l\x1b[?1015l\x1b[?1016l\x1b[?2004l\x1b[?1l\x1b[?66l\x1b[?2031l\x1b[?2048l\x1b[=0;1u\
 \x1b[?1049l\x1b[?1047l\x1b[?47l\x1b[H\x1b[2J"
             .to_vec();
+        if reflow {
+            out.extend(b"\x1b[?7h");
+        }
         // The formatter only exposes the active screen. Leave alternate mode
         // on a snapshot so the viewer also gets its hidden primary screen,
         // without changing the live terminal or consuming its partial VT input.
@@ -722,28 +796,72 @@ impl Terminal {
             && let Some(mut primary) = Self::restore(&snapshot, usize::MAX)
         {
             primary.write(b"\x18\x1b[?1049l");
-            out = primary.paint(history);
+            out = primary.paint_with_reflow(history, reflow);
         }
         let available = self.history_rows();
-        if history > 0 && available > 0 && !self.alt_screen() {
-            let from = available.saturating_sub(history as u32);
-            if let Some(sel) = self.select(ffi::POINT_HISTORY, (0, from), (last.0, available - 1)) {
-                out.extend(self.format(ffi::FORMAT_VT, Some(&sel), false));
-                // Push those lines up into the viewer's scrollback before painting the screen.
-                out.extend(b"\x1b[0m\r\n".iter().chain(&b"\n".repeat(rows as usize)));
-                out.extend(b"\x1b[H\x1b[2J");
+        if available > 0 && !self.alt_screen() {
+            let history = u32::try_from(history).unwrap_or(u32::MAX);
+            let mut from = available.saturating_sub(history);
+            let mut wraps_into_screen = reflow && self.continues_wrap(ffi::POINT_ACTIVE, 0);
+            if wraps_into_screen {
+                // Preserve the line entering the visible screen within the history
+                // budget or three extra screens. A longer wrap gets a hard break.
+                let floor = available.saturating_sub(history.max(3 * u32::from(rows)));
+                let mut wrap_start = available - 1;
+                while wrap_start > floor && self.continues_wrap(ffi::POINT_HISTORY, wrap_start) {
+                    wrap_start -= 1;
+                }
+                wraps_into_screen = !self.continues_wrap(ffi::POINT_HISTORY, wrap_start);
+                if wraps_into_screen {
+                    from = from.min(wrap_start);
+                }
+            }
+            if from < available {
+                let end = if wraps_into_screen {
+                    self.grid_ref(ffi::POINT_ACTIVE, 0, 0)
+                } else {
+                    self.grid_ref(ffi::POINT_HISTORY, last.0, available - 1)
+                };
+                if let Some((start, end)) = self.grid_ref(ffi::POINT_HISTORY, 0, from).zip(end) {
+                    let sel = ffi::Selection { size: size_of::<ffi::Selection>(), start, end, rectangle: false };
+                    out.extend(self.format_with(ffi::FORMAT_VT, Some(&sel), false, reflow));
+                    out.extend(b"\x1b[0m\r");
+                    if wraps_into_screen {
+                        // The first active cell created the soft wrap across the
+                        // boundary. Leave its row at the top for the screen paint.
+                        out.extend_from_slice(&b"\n".repeat(rows.saturating_sub(1) as usize));
+                        out.extend(b"\x1b[H");
+                    } else {
+                        out.extend_from_slice(&b"\n".repeat(rows as usize + 1));
+                        out.extend(b"\x1b[H\x1b[2J");
+                    }
+                }
             }
         }
         if self.alt_screen() {
             // The primary screen's pen, margins and charsets must not leak into this one.
             out.extend(b"\x1b[?1049h\x1b[!p");
+            if reflow {
+                out.extend(b"\x1b[?7h");
+            }
         }
         if let Some(sel) = self.select(ffi::POINT_ACTIVE, (0, 0), last) {
-            let screen = self.format(ffi::FORMAT_VT, Some(&sel), true);
+            let screen = self.format_with(ffi::FORMAT_VT, Some(&sel), true, reflow);
             // Alternate-screen aliases can disagree with the active screen. Replay
             // only the screen chosen above, not the formatter's independent mode bits.
             // Synchronized output belongs to the old viewer and would freeze a new one.
-            out.extend(strip(&screen, &[b"\x1b[?2026h", b"\x1b[?47h", b"\x1b[?1047h", b"\x1b[?1049h"]));
+            let mut ignored: &[&[u8]] = &[b"\x1b[?2026h", b"\x1b[?47h", b"\x1b[?1047h", b"\x1b[?1049h", b"\x1b[?7l"];
+            if !reflow {
+                ignored = &ignored[..ignored.len() - 1];
+            }
+            out.extend(strip(&screen, ignored));
+        }
+        if reflow && !self.dec_mode(7) {
+            out.extend(b"\x1b[?7l");
+        }
+        // The formatter replays the format modes in its own order, and the last one wins.
+        if let Some(mode) = self.mouse_format() {
+            out.extend(format!("\x1b[?{mode}h").as_bytes());
         }
         let title = self.title();
         if !title.is_empty() {

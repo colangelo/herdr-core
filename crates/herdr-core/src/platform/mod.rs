@@ -5,6 +5,12 @@
 mod session;
 pub use session::{LoginSession, holder_current};
 
+/// ConPTY requests Win32 key events with DEC mode 9001.
+pub(crate) const CONPTY: bool = cfg!(windows);
+
+/// Windows core and holder endpoints can alias in the shared pipe namespace.
+pub(crate) const HOLDER_CAN_ALIAS_CORE: bool = cfg!(windows);
+
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -96,6 +102,14 @@ const CORE_INPUTS: &[&str] = &[
     "HC_SSH",
     "HC_STARTED_MS",
     "HC_STITCH_MS",
+    "HC_TRANSPORT",
+    "HTTP_PROXY",
+    "http_proxy",
+    "HTTPS_PROXY",
+    "https_proxy",
+    "NO_PROXY",
+    "no_proxy",
+    "SSL_CERT_FILE",
 ];
 
 pub(crate) fn capturing_login() -> bool {
@@ -374,7 +388,7 @@ pub fn verify_release_bundle(path: &std::path::Path) -> std::io::Result<()> {
 #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn spawn_core_job(cmd: &mut std::process::Command, log: &std::path::Path, clean: bool) -> bool {
     #[cfg(target_os = "macos")]
-    if cmd.get_args().next() == Some(std::ffi::OsStr::new("serve")) {
+    if cmd.get_args().eq(["serve"]) {
         return macos_launchd::spawn(cmd, log, clean);
     }
     false
@@ -414,6 +428,13 @@ pub fn monitor_host_shutdown() -> impl Sized {
 mod windows;
 #[cfg(windows)]
 pub use windows::*;
+#[cfg(windows)]
+#[path = "windows_console.rs"]
+pub mod console;
+#[cfg(windows)]
+mod windows_pty;
+#[cfg(windows)]
+pub use windows_pty::*;
 #[cfg(windows)]
 mod windows_exec;
 #[cfg(windows)]

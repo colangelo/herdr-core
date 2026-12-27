@@ -36,7 +36,7 @@ lint:
     cargo fmt --all -- --check
     cargo deny check
     cargo clippy --locked --all-targets -- -D warnings
-    ZIG="$PWD/scripts/zig-stub.sh" CARGO_TARGET_DIR=target/lint-windows cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
+    PATH="$(rustc --print sysroot)/lib/rustlib/$(rustc -vV | sed -n 's/^host: //p')/bin:$PATH" AWS_LC_SYS_PREBUILT_NASM=1 ZIG="$PWD/scripts/zig-stub.sh" CC_x86_64_pc_windows_msvc="${CC_x86_64_pc_windows_msvc:-$PWD/scripts/zig-cc-cross.sh}" AR_x86_64_pc_windows_msvc="${AR_x86_64_pc_windows_msvc:-$(command -v llvm-ar || echo /opt/homebrew/opt/llvm/bin/llvm-ar)}" CARGO_TARGET_DIR=target/lint-windows cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -- -D warnings
 
 [windows]
 lint:
@@ -88,7 +88,8 @@ release-prepare version:
     @git merge-base --is-ancestor origin/master HEAD || { echo "error: behind origin/master"; exit 1; }
     @! git rev-parse -q --verify "refs/tags/v{{version}}" >/dev/null || { echo "error: v{{version}} already exists"; exit 1; }
     sed -i.bak 's/^version = ".*"/version = "{{version}}"/' crates/herdr-core/Cargo.toml && rm -f crates/herdr-core/Cargo.toml.bak
-    HC_UPDATE_SCHEMA=1 cargo test -p herdr-core --test m0
+    sed -i.bak '/^name = "herdr-core"$/ { n; s/^version = ".*"$/version = "{{version}}"/; }' Cargo.lock && rm -f Cargo.lock.bak
+    HC_UPDATE_SCHEMA=1 cargo test --locked -p herdr-core --test m0
     cp schema/hc.openrpc.json schema/released.openrpc.json
     just check
     git add Cargo.lock crates/herdr-core/Cargo.toml schema
@@ -118,8 +119,3 @@ release-publish version:
 list:
     @just --list
 
-# herdr-max fork: build, sign and check a release on this Mac (it takes the heavy lock itself).
-# `just release --publish` also uploads it and moves the release list; only with ac's go.
-[unix]
-release *args:
-    bash scripts/release-fork.sh {{args}}

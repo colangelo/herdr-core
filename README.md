@@ -1,28 +1,46 @@
-# herdr-core (`hc`)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/herdr-core-header-dark.svg">
+    <img src="assets/herdr-core-header-light.svg" height="96" alt="herdr-core">
+  </picture>
+</p>
+
+<p align="center">Terminals that keep your programs and coding agents running after you leave: the core under Herdr Max.</p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-8a5632?labelColor=4a2a16" alt="License: Apache 2.0"></a>
+  <a href="#build-from-source"><img src="https://img.shields.io/badge/build-from%20source-8a5632?labelColor=4a2a16" alt="Build from source"></a>
+</p>
+
+<img src="assets/readme/hc.png" width="100%" alt="A terminal running hc: a dev server and a reviewer started in the background, a test run streamed to the end, hc ls listing the two that still run, and hc read showing the server's output">
 
 `hc` runs programs and coding agents in terminals that stay alive after you leave.
 Agents can start other agents, send them work, and hear back; you can attach to any terminal and take over.
 
 Core draws nothing. Use it from your shell, an agent, or your own app.
 
+This is a fork of [herdr-core](https://github.com/herdrdev/herdr-core) by the Herdr authors.
+It is the core that [Herdr Max](https://github.com/colangelo/herdr-max) runs on.
+Upstream changes are merged regularly; it is herdr-core 0.1.23 underneath.
+
+## What this fork adds
+
+- **Ports.** `hc get` lists the TCP ports a terminal's program and its children listen on.
+- **The right program, every time.** Each program gets an `instance` id. `send`, `keys`, `kill` and `attach` can require it, so a command never reaches a program that was replaced in the meantime.
+- **Viewers that leave the size alone.** `hc attach --passive-size` types into a terminal without setting its size, for hidden windows. The API also says when someone last typed and whether a draft waits.
+- **One flag for the session.** `hc --session <name>` picks the core, like `HC_SESSION`, in sh, cmd and PowerShell alike.
+- **A stable SSH agent path** for programs, off by default (see below).
+- **A Mac app.** On macOS the core runs as an app with its own icon, and `hc server login-item on` starts it at login.
+
 ## Install
 
-Linux and macOS:
+This fork has no prebuilt downloads yet. [Build it from source](#build-from-source), then `just install`.
+Run `just install` again to update; running terminals keep running.
+Upstream's own builds of herdr-core install from [herdr-core's page](https://github.com/herdrdev/herdr-core#install).
 
-```sh
-curl -fsSL https://releases.herdr.dev/core/install.sh | sh
-```
+The fork builds for Linux and macOS on x86_64 and aarch64, and for Windows on x86_64.
+On Windows, templates and quoted shell commands need `sh` on PATH, such as Git for Windows provides.
 
-Windows (PowerShell):
-
-```powershell
-powershell -c "irm https://releases.herdr.dev/core/install.ps1 | iex"
-```
-
-Builds are available for Linux and macOS on x86_64 and aarch64, and Windows on x86_64.
-Linux builds are static. On Windows, templates and quoted shell commands need `sh` on PATH, such as Git for Windows provides.
-
-Run `hc update` to update. Running terminals keep running.
 When a command or app starts a stopped core, Linux and macOS load exports from
 your non-interactive login shell, including macOS `.zprofile` settings. Login
 PATH takes precedence. Directories available only in the calling shell are
@@ -208,5 +226,9 @@ just check
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for contributor setup and checks.
 
-License: [Apache-2.0](LICENSE). `hc --licenses` prints the included third-party licenses.
+## Licence and credits
+
+[Apache-2.0](LICENSE), as upstream. herdr-core is by the [Herdr authors](https://github.com/herdrdev/herdr-core); this fork keeps their licence and adds its changes under the same terms.
+The terminal engine is [Ghostty](https://github.com/ghostty-org/ghostty)'s libghostty-vt (MIT).
+`hc --licenses` prints the included third-party licenses.
 After a dependency change, regenerate them with `just notices`.

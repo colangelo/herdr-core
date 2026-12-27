@@ -4,6 +4,7 @@ mod common;
 
 use common::framed::Viewer;
 use common::*;
+use herdr_core::wire;
 use serde_json::{Value, json};
 
 /// A local core with `rohan` added (reconnects within 200 ms in tests).
@@ -267,6 +268,40 @@ fn addresses(list: &Value) -> Vec<String> {
 }
 
 #[test]
+fn lists_only_the_requested_machine() {
+    let (rohan, s) = with_rohan();
+    run(&s, &["--name", "local", "sleep", "100"]);
+    let live = run(&rohan, &["--name", "remote", "sleep", "100"]);
+    let finished = run(&rohan, &["--label", "kind=job", "true"]);
+    rohan.json(&["wait", &finished]);
+    let live = format!("rohan/{live}");
+    let finished = format!("rohan/{finished}");
+
+    let list = s.json(&["ls", "--on", "rohan"]);
+    assert_eq!(addresses(&list), [live.as_str()]);
+    assert_eq!(list["hidden_finished"], 1);
+    assert_eq!(get(&s, &live)["name"], "remote");
+
+    let list = s.json(&["ls", "--on", "rohan", "--all", "--label", "kind=job"]);
+    assert_eq!(addresses(&list), [finished.as_str()]);
+
+    let table = s.hc(&["ls", "--all", "--on", "rohan", "--table"]);
+    assert!(table.status.success(), "{}", String::from_utf8_lossy(&table.stderr));
+    let table = String::from_utf8(table.stdout).unwrap();
+    assert!(table.contains(&live) && table.contains(&finished) && !table.contains("local"), "{table}");
+}
+
+#[test]
+fn listing_an_unknown_machine_reports_the_routing_error() {
+    let s = Session::new();
+    let (_, error) = s.err(&["ls", "--on", "missing"]);
+    assert_eq!(error["error"]["kind"], "machine_unknown");
+}
+
+#[path = "remote/peers.rs"]
+mod peers;
+
+#[test]
 fn two_machines_that_added_each_other_list_at_once() {
     let (mut rohan, mut s) = (Session::new(), Session::new()); // s stops first: it would dial rohan back up
     s.env.push(fake_ssh(&s, &[("rohan", &rohan)]));
@@ -415,22 +450,31 @@ fn failed_or_detached_remote_runs_do_not_grant_access_to_the_caller() {
 
 #[test]
 fn a_failed_remote_launch_preserves_a_concurrent_and_then_established_grant() {
+    use std::process::Stdio;
+
     let (rohan, s) = with_rohan();
+    wait_until("SSH line connected", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
     let parent = run(&s, &["sleep", "100"]);
     let core_id = s.json(&["server", "status"])["core"]["id"].as_str().unwrap().to_string();
     let address = format!("{core_id}/{parent}");
-    let probe = script(&rohan, &format!("w release; {BIN} --json get {address}"));
-    let mut command = s.cmd();
-    command.env("HC_TERMINAL_ID", &parent).args(["--json", "run", "--on", "rohan", "--no-notify", "sh", "-c", &probe]);
-    let foreground = std::thread::spawn(move || command.output().unwrap());
+    let started = rohan.root.join("started");
+    let probe = script(&rohan, &format!("touch '{}'; w release; {BIN} --json get {address}", started.display()));
+    let mut foreground = s
+        .cmd()
+        .env("HC_TERMINAL_ID", &parent)
+        .args(["--json", "run", "--on", "rohan", "--no-notify", "sh", "-c", &probe])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
     // A cold remote start can outlast `wait_until` in a loaded parallel run;
     // a run that fails early ends the wait with its own error.
-    wait_until_for("remote child started", std::time::Duration::from_secs(60), || {
-        foreground.is_finished() || !addresses(&rohan.json(&["ls"])).is_empty()
+    wait_until_for("remote child started or launch failed", std::time::Duration::from_secs(60), || {
+        started.exists() || foreground.try_wait().unwrap().is_some()
     });
-    if foreground.is_finished() {
-        let out = foreground.join().unwrap();
-        panic!("the remote run ended before its child started: {}", String::from_utf8_lossy(&out.stderr));
+    if !started.exists() {
+        let out = foreground.wait_with_output().unwrap();
+        panic!("remote run exited before the child started: {}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
     }
     for pending in [true, false] {
         let failed = s
@@ -440,13 +484,15 @@ fn a_failed_remote_launch_preserves_a_concurrent_and_then_established_grant() {
             .output()
             .unwrap();
         assert!(!failed.status.success());
+        let error: Value = serde_json::from_slice(&failed.stderr).unwrap();
+        assert_eq!(error["error"]["kind"], "spawn_failed", "{error}");
         assert_eq!(rohan.json(&["get", &address])["state"], "live");
         if pending {
             touch(&rohan, "release");
-            wait_until("foreground run completes", || foreground.is_finished());
+            wait_until("foreground run completes", || foreground.try_wait().unwrap().is_some());
         }
     }
-    let out = foreground.join().unwrap();
+    let out = foreground.wait_with_output().unwrap();
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     let result: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(result["wait"]["exit_code"], 0, "{result}");
@@ -551,6 +597,8 @@ fn waiting_on_children_counts_the_ones_on_other_machines() {
     };
     let still = wait("all", "0.5");
     assert_eq!((&still["ended"], &still["children"][0]["terminal"]), (&json!(false), &json!(child)), "{still}");
+    let still = wait("any", "0.5");
+    assert_eq!((&still["reason"], &still["children"][0]["terminal"]), (&json!("timeout"), &json!(child)), "{still}");
 
     touch(&s, "go");
     let any = wait("any", "10");
@@ -561,6 +609,12 @@ fn waiting_on_children_counts_the_ones_on_other_machines() {
     );
     let all = wait("all", "10");
     assert_eq!((&all["ended"], &all["children"][0]["status"]), (&json!(true), &json!("idle")), "{all}");
+    let any = wait("any", "0.5");
+    assert_eq!(
+        (&any["ended"], &any["reason"], &any["children"]),
+        (&json!(true), &json!("children"), &json!([])),
+        "{any}"
+    );
 }
 
 #[test]
@@ -667,17 +721,17 @@ fn attaching_to_a_terminal_on_another_machine() {
     let (rohan, s) = with_rohan();
     let t = run(&s, &["--on", "rohan", "sh", "-c", "echo ready; read l; echo got-$l; read l"]);
     let size = |s: &Session, t: &str| (get(s, t)["cols"].as_u64(), get(s, t)["rows"].as_u64());
-    let headless = size(&rohan, "t1");
 
     let mut v = Viewer::attach(&s, &t, 100, 30, json!({}));
     v.shows("ready");
     assert_eq!(size(&rohan, "t1"), (Some(100), Some(30)), "the viewer's size reaches the program there");
     v.typed(b"hi\r");
     v.shows("got-hi");
-    drop(v);
-    wait_until("rohan's viewer gone", || size(&rohan, "t1") == headless);
-
-    let mut v = Viewer::attach(&s, &t, 80, 24, json!({}));
+    v.conn.send(v.channel, wire::CLOSE, b"");
+    v.until("the relay closed", |v| v.closed.is_some());
+    let mut v = Viewer::attach(&s, &t, 80, 24, json!({"size_control": true, "resumed": true}));
+    v.shows("got-hi");
+    assert_eq!((v.leads, v.screen.size()), (Some(false), (100, 30)));
     v.typed(b"bye\r");
     v.until("the end", |v| v.closed.is_some());
 }
@@ -828,7 +882,7 @@ fn a_viewer_back_after_a_dropped_line_does_not_take_the_size() {
     std::fs::write(s.root.join("down"), "").unwrap();
     rohan.hc(&["server", "restart"]);
     wait_until("rohan unreachable", || s.json(&["machine", "ls"])["machines"][0]["state"] == "unreachable");
-    let here = Viewer::attach(&rohan, "t1", 80, 24, json!({}));
+    let mut here = Viewer::attach(&rohan, "t1", 80, 24, json!({}));
     assert_eq!(size("t1"), (80, 24));
     std::fs::remove_file(s.root.join("down")).unwrap();
     wait_until("rohan back", || s.json(&["machine", "ls"])["machines"][0]["state"] == "connected");
@@ -836,8 +890,11 @@ fn a_viewer_back_after_a_dropped_line_does_not_take_the_size() {
     away.shows("MARK-back"); // reattached there
     assert_eq!(size("t1"), (80, 24), "coming back is not activity");
 
-    drop(here);
-    wait_until("the one left leads, at its latest size", || size("t1") == (120, 40));
+    here.conn.send(here.channel, wire::CLOSE, b"");
+    here.until("the far-end viewer detached", |v| v.closed.is_some());
+    assert_eq!(size("t1"), (80, 24), "leaving keeps the last grid");
+    away.conn.send(away.channel, wire::FOCUS, &[1]);
+    wait_until("focus claims the preferred grid", || size("t1") == (120, 40));
 }
 
 #[test]

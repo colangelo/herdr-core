@@ -35,6 +35,7 @@ fn resize_drags_serialize_nothing_without_observers_and_only_latest_when_stalled
         passive_size: false,
         untracked_input: false,
         resize_notifications,
+        size_control: false,
         history: 0,
         size: (80, 24),
         display: Display::default(),
@@ -151,6 +152,7 @@ fn a_passive_size_viewer_types_but_never_sets_the_size() {
         passive_size,
         untracked_input: false,
         resize_notifications: true,
+        size_control: false,
         history: 0,
         size,
         display: Display::default(),
@@ -178,7 +180,11 @@ fn a_passive_size_viewer_types_but_never_sets_the_size() {
     core.viewer_resize(&leader, led, 100, 30);
     assert_eq!(size(&core), (100, 30), "the sizing viewer still does");
     core.detach(&leader, Some(led));
-    assert_eq!(size(&core), core.headless(), "with only a passive viewer it runs at the headless size");
+    // Upstream keeps the applied grid when viewers detach (no headless fallback).
+    assert_eq!(size(&core), (100, 30), "the sizing viewer's grid stays; a passive viewer does not take it");
+    core.viewer_input(&hidden, passive, b"y", false);
+    core.viewer_resize(&hidden, passive, 30, 10);
+    assert_eq!(size(&core), (100, 30), "nor once it is the only viewer left");
 }
 
 fn draft_after(chunks: &[&[u8]]) -> bool {
@@ -262,6 +268,7 @@ fn viewer_typing_is_recorded_on_the_terminal_and_only_that_typing() {
         passive_size,
         untracked_input: false,
         resize_notifications: false,
+        size_control: false,
         history: 0,
         size: (80, 24),
         display: Display::default(),

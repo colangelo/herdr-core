@@ -342,27 +342,35 @@ fn a_terminal_that_started_another_hc_session_does_not_take_it_down() {
 #[test]
 fn a_run_while_stopping_is_refused() {
     let s = Session::new();
-    // Ends only on KILL, so the stop takes a moment.
-    let t = run(&s, "trap '' HUP TERM; while :; do sleep 1; done");
-    wait_until("running", || s.json(&["get", &t])["pid"].is_number());
-    let stop = {
-        let mut cmd = s.cmd();
-        cmd.args(["server", "stop"]);
-        std::thread::spawn(move || cmd.output().unwrap())
-    };
-    // How soon the stop takes hold depends on the machine's load: a run may
-    // still start before it does; the first one after it is refused.
-    let deadline = std::time::Instant::now() + Duration::from_secs(10);
-    let err: serde_json::Value = loop {
-        let out = s.hc(&["run", "--bg", "sleep", "300"]);
-        if !out.status.success() {
-            break serde_json::from_slice(&out.stderr).unwrap();
+    // The stop takes about a second here (the program below ends only on
+    // KILL). A run that starts after the stop finished starts a new core and
+    // succeeds, so a slow machine can miss that second: then the whole stop
+    // is tried again. No wall clock decides (#496).
+    for _attempt in 0..5 {
+        let t = run(&s, "trap '' HUP TERM; while :; do sleep 1; done");
+        wait_until("running", || s.json(&["get", &t])["pid"].is_number());
+        let stop = {
+            let mut cmd = s.cmd();
+            cmd.args(["server", "stop"]);
+            std::thread::spawn(move || cmd.output().unwrap())
+        };
+        let refused = loop {
+            if stop.is_finished() {
+                break None; // missed: this run would start a new core
+            }
+            let out = s.hc(&["run", "--bg", "sleep", "300"]);
+            if !out.status.success() {
+                break Some(serde_json::from_slice::<serde_json::Value>(&out.stderr).unwrap());
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(stop.join().unwrap().status.success());
+        if let Some(err) = refused {
+            assert_eq!(err["error"]["kind"], "unavailable", "{err}");
+            return;
         }
-        assert!(std::time::Instant::now() < deadline, "no run was refused while the core was stopping");
-        std::thread::sleep(Duration::from_millis(50));
-    };
-    assert_eq!(err["error"]["kind"], "unavailable", "{err}");
-    assert!(stop.join().unwrap().status.success());
+    }
+    panic!("no run was refused while the core was stopping, in 5 stops");
 }
 
 #[test]
